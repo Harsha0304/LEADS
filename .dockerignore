@@ -1,0 +1,8 @@
+web/node_modules
+web/dist
+backend/.venv
+backend/db.sqlite3
+backend/.env
+mobile
+.git
+**/__pycache__

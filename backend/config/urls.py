@@ -1,6 +1,8 @@
 from django.contrib import admin
 from core import integrations as core_integrations
-from django.urls import include, path
+from django.conf import settings
+from django.http import FileResponse, Http404
+from django.urls import include, path, re_path
 from rest_framework.routers import DefaultRouter
 
 from core.views import AuditViewSet
@@ -22,3 +24,14 @@ urlpatterns = [
     path("api/admin/integrations/test/", core_integrations.test_connection),
     path("webhooks/", include("leads.webhook_urls")),
 ]
+
+
+def spa(request, *a, **k):
+    """Any non-API page (e.g. /leads/5) returns the React app; the browser router takes over."""
+    index = settings.BASE_DIR / "frontend_dist" / "index.html"
+    if not index.exists():
+        raise Http404
+    return FileResponse(open(index, "rb"), content_type="text/html")
+
+
+urlpatterns += [re_path(r"^(?!api/|admin/|webhooks/|static/).*$", spa)]
