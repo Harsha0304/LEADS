@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "api",
+      "runtimeExecutable": "C:\\Users\\Harsha\\Desktop\\Bizentrix\\CS-Promoters\\LEADS\\backend\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": ["C:\\Users\\Harsha\\Desktop\\Bizentrix\\CS-Promoters\\LEADS\\backend\\manage.py", "runserver", "8001", "--noreload"],
+      "port": 8001
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "C:\\Users\\Harsha\\Desktop\\Bizentrix\\CS-Promoters\\LEADS\\web", "run", "dev"],
+      "port": 5173
+    }
+  ]
+}

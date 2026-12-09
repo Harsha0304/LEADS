@@ -1,0 +1,143 @@
+"""Admin-only: connect WhatsApp, Meta Lead Ads, Google Ads, S3 and telephony from the UI.
+Secrets are stored encrypted, are write-only (never sent back), and every change is audited."""
+import requests
+from botocore.exceptions import BotoCoreError, ClientError
+from rest_framework import serializers
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.response import Response
+
+from accounts.permissions import Perm
+from core import audit
+from core.crypto import encrypt
+from core.dynamic import conf, invalidate
+from core.models import IntegrationSetting
+
+
+def F(key, label, secret=False, help=""):
+    return {"key": key, "label": label, "secret": secret, "help": help}
+
+
+OPTIONAL = {"S3_KMS_KEY_ID", "S3_ENDPOINT_URL", "EXOTEL_SUBDOMAIN"}
+GROUPS = [
+    {"id": "general", "title": "Public address", "icon": "globe", "fields": [
+        F("PUBLIC_API_URL", "Public https address of this platform", False, "e.g. https://leads.cspromoters.in (used to build webhook URLs)")]},
+    {"id": "whatsapp", "title": "WhatsApp Business (company number)", "icon": "message", "webhook": "/webhooks/whatsapp/", "fields": [
+        F("WHATSAPP_TOKEN", "Permanent access token", True, "Meta Business > System users > generate token"),
+        F("WHATSAPP_PHONE_NUMBER_ID", "Phone number ID", False, "WhatsApp > API setup"),
+        F("WHATSAPP_APP_SECRET", "App secret", True, "App settings > Basic"),
+        F("WHATSAPP_VERIFY_TOKEN", "Webhook verify token", True, "Any random string; paste the same one in Meta")]},
+    {"id": "meta", "title": "Meta Lead Ads (Facebook / Instagram forms)", "icon": "megaphone", "webhook": "/webhooks/meta/", "fields": [
+        F("META_APP_SECRET", "App secret", True), F("META_PAGE_ACCESS_TOKEN", "Page access token", True, "Needs the leads_retrieval permission"),
+        F("META_VERIFY_TOKEN", "Webhook verify token", True)]},
+    {"id": "google", "title": "Google Ads lead forms", "icon": "search", "webhook": "/webhooks/google/", "fields": [
+        F("GOOGLE_ADS_WEBHOOK_KEY", "Webhook key", True, "Paste the same key in the Google lead form webhook settings")]},
+    {"id": "s3", "title": "Amazon S3 (call recordings)", "icon": "cloud", "fields": [
+        F("S3_BUCKET", "Bucket name", False, "Private bucket with all public access blocked"), F("AWS_REGION", "Region", False, "e.g. ap-south-1"),
+        F("AWS_ACCESS_KEY_ID", "Access key ID", False, "IAM user limited to this bucket"), F("AWS_SECRET_ACCESS_KEY", "Secret access key", True),
+        F("S3_KMS_KEY_ID", "KMS key ID (optional)", False, "Leave blank for AES-256 encryption"),
+        F("S3_ENDPOINT_URL", "Custom endpoint (optional)", False, "Only for S3-compatible storage")]},
+    {"id": "telephony", "title": "Office-line calling (Exotel)", "icon": "phone", "webhook": "/webhooks/telephony/", "fields": [
+        F("EXOTEL_SID", "Account SID"), F("EXOTEL_API_KEY", "API key"), F("EXOTEL_API_TOKEN", "API token", True),
+        F("EXOTEL_CALLER_ID", "ExoPhone (caller ID)"), F("EXOTEL_SUBDOMAIN", "API host", False, "Default api.exotel.com"),
+        F("TELEPHONY_WEBHOOK_SECRET", "Callback secret", True)]},
+]
+KEYS = {f["key"]: f for g in GROUPS for f in g["fields"]}
+
+
+def _preview(f):
+    v = getattr(conf, f["key"], "") or ""
+    if not v:
+        return ""
+    if f["secret"]:
+        return ("••••" + v[-4:]) if len(v) > 8 else "••••"
+    return v
+
+
+@api_view(["GET", "PATCH"])
+@permission_classes([Perm("integrations.manage")])
+def integrations(request):
+    if request.method == "PATCH":
+        vals = request.data.get("values")
+        if not isinstance(vals, dict):
+            raise serializers.ValidationError("values required")
+        changed = []
+        for k, v in vals.items():
+            if k not in KEYS:
+                raise serializers.ValidationError(f"Unknown setting {k}")
+            if v is None:  # explicit clear
+                IntegrationSetting.objects.filter(key=k).delete()
+                changed.append(k)
+                continue
+            v = str(v).strip()
+            if not v:
+                continue  # blank = keep what is stored
+            if len(v) > 600:
+                raise serializers.ValidationError(f"{KEYS[k]['label']} is too long")
+            IntegrationSetting.objects.update_or_create(key=k, defaults={"value_encrypted": encrypt(v), "updated_by": request.user})
+            changed.append(k)
+        invalidate()
+        audit.log(request, "integrations.changed", None, keys=changed)  # names only, never values
+    base = (conf.PUBLIC_API_URL or "").rstrip("/") or "https://YOUR-DOMAIN"
+    out = []
+    for g in GROUPS:
+        fields = [{**f, "set": bool(getattr(conf, f["key"], "")), "source": conf.source(f["key"]), "value": _preview(f)} for f in g["fields"]]
+        out.append({"id": g["id"], "title": g["title"], "icon": g["icon"], "fields": fields,
+                    "webhook_url": f"{base}{g['webhook']}" if g.get("webhook") else "",
+                    "configured": all(f["set"] for f in fields if f["key"] not in OPTIONAL)})
+    from leads.models import LeadSource
+    sources = list(LeadSource.objects.filter(kind="website").values("id", "name", "token"))
+    return Response({"groups": out, "website_sources": sources, "website_url": f"{base}/webhooks/website/"})
+
+
+@api_view(["POST"])
+@permission_classes([Perm("integrations.manage")])
+def test_connection(request):
+    tests = {"whatsapp": _t_whatsapp, "meta": _t_meta, "s3": _t_s3}
+    g = request.data.get("group")
+    if g not in tests:
+        raise serializers.ValidationError("Nothing to test for this connection")
+    try:
+        ok, msg = True, tests[g]()
+    except Exception as e:  # report the reason to the admin, never the secret
+        ok, msg = False, str(e)[:300]
+    audit.log(request, "integrations.tested", None, group=g, ok=ok)
+    return Response({"ok": ok, "message": msg})
+
+
+def _t_whatsapp():
+    if not (conf.WHATSAPP_TOKEN and conf.WHATSAPP_PHONE_NUMBER_ID):
+        raise ValueError("Enter the access token and phone number ID first.")
+    r = requests.get(f"https://graph.facebook.com/{conf.WHATSAPP_API_VERSION}/{conf.WHATSAPP_PHONE_NUMBER_ID}",
+                     params={"fields": "display_phone_number,verified_name,quality_rating"},
+                     headers={"Authorization": f"Bearer {conf.WHATSAPP_TOKEN}"}, timeout=10)
+    d = r.json()
+    if r.status_code != 200:
+        raise ValueError(d.get("error", {}).get("message", f"Meta returned {r.status_code}"))
+    return f"Connected to {d.get('verified_name', 'your business')} ({d.get('display_phone_number', '')}). Quality: {d.get('quality_rating', 'n/a')}."
+
+
+def _t_meta():
+    if not conf.META_PAGE_ACCESS_TOKEN:
+        raise ValueError("Enter the page access token first.")
+    r = requests.get("https://graph.facebook.com/v21.0/me", params={"access_token": conf.META_PAGE_ACCESS_TOKEN}, timeout=10)
+    d = r.json()
+    if r.status_code != 200:
+        raise ValueError(d.get("error", {}).get("message", f"Meta returned {r.status_code}"))
+    return f"Token is valid for {d.get('name', 'your page')}."
+
+
+def _t_s3():
+    from recordings import storage
+    if not conf.S3_BUCKET:
+        raise ValueError("Enter the bucket name first.")
+    try:
+        storage.s3().head_bucket(Bucket=conf.S3_BUCKET)
+        storage.s3().list_objects_v2(Bucket=conf.S3_BUCKET, MaxKeys=1)
+    except ClientError as e:
+        code = e.response.get("Error", {}).get("Code", "")
+        raise ValueError({"403": "Access denied: check the keys and the IAM policy.", "404": "Bucket not found: check the name and region.",
+                          "NoSuchBucket": "Bucket not found: check the name and region.", "InvalidAccessKeyId": "Access key ID is not valid.",
+                          "SignatureDoesNotMatch": "Secret access key is wrong."}.get(code, f"S3 said: {code}"))
+    except BotoCoreError as e:
+        raise ValueError(f"Could not reach S3: {e}")
+    return f"Bucket {conf.S3_BUCKET} is reachable and the keys can read it."

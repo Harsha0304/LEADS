@@ -1,0 +1,31 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: leads
+      POSTGRES_USER: leads
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    restart: unless-stopped
+
+  api:
+    build: ./backend
+    env_file: ./backend/.env
+    environment:
+      DATABASE_URL: postgres://leads:${DB_PASSWORD}@db:5432/leads
+    depends_on: [db]
+    ports: ["127.0.0.1:8000:8000"]   # put nginx/ALB with TLS in front; never expose plain HTTP publicly
+    command: sh -c "python manage.py migrate --noinput && gunicorn config.wsgi:application -b 0.0.0.0:8000 --workers 3"
+    restart: unless-stopped
+
+  worker:   # automations: claim timeouts, SLA alerts, follow-up reminders, nudges (runs every minute)
+    build: ./backend
+    env_file: ./backend/.env
+    environment:
+      DATABASE_URL: postgres://leads:${DB_PASSWORD}@db:5432/leads
+    depends_on: [db, api]
+    command: python manage.py run_automations --loop
+    restart: unless-stopped
+
+volumes:
+  pgdata:
