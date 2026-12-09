@@ -118,7 +118,7 @@ Use `--dart-define=API_URL=https://...` (HTTPS) for release builds, and build wi
 ## Shared company WhatsApp (one number, whole team)
 1. In Meta Business Manager create a WhatsApp Business account + number, then in the Meta developer app add the **WhatsApp** product.
 2. Put `WHATSAPP_TOKEN` (permanent system-user token), `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` in `backend/.env`.
-3. In Meta → WhatsApp → Configuration set the webhook to `https://YOUR-DOMAIN/webhooks/whatsapp/` and subscribe to **messages**.
+3. In Meta → WhatsApp → Configuration set the webhook to `https://YOUR-DOMAIN/api/webhooks/whatsapp/` and subscribe to **messages**.
 4. Create/approve message templates in Meta, then add them in the app under *Automation & setup*.
 
 Staff never see the token or the customer's number. Each outgoing message is stamped with the staff member who sent it, so there is a complete accountability trail. WhatsApp only allows free text inside 24 h of the customer's last message; outside that window the UI offers approved templates only.

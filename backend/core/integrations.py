@@ -21,22 +21,22 @@ OPTIONAL = {"S3_KMS_KEY_ID", "S3_ENDPOINT_URL", "EXOTEL_SUBDOMAIN"}
 GROUPS = [
     {"id": "general", "title": "Public address", "icon": "globe", "fields": [
         F("PUBLIC_API_URL", "Public https address of this platform", False, "e.g. https://leads.cspromoters.in (used to build webhook URLs)")]},
-    {"id": "whatsapp", "title": "WhatsApp Business (company number)", "icon": "message", "webhook": "/webhooks/whatsapp/", "fields": [
+    {"id": "whatsapp", "title": "WhatsApp Business (company number)", "icon": "message", "webhook": "/api/webhooks/whatsapp/", "fields": [
         F("WHATSAPP_TOKEN", "Permanent access token", True, "Meta Business > System users > generate token"),
         F("WHATSAPP_PHONE_NUMBER_ID", "Phone number ID", False, "WhatsApp > API setup"),
         F("WHATSAPP_APP_SECRET", "App secret", True, "App settings > Basic"),
         F("WHATSAPP_VERIFY_TOKEN", "Webhook verify token", True, "Any random string; paste the same one in Meta")]},
-    {"id": "meta", "title": "Meta Lead Ads (Facebook / Instagram forms)", "icon": "megaphone", "webhook": "/webhooks/meta/", "fields": [
+    {"id": "meta", "title": "Meta Lead Ads (Facebook / Instagram forms)", "icon": "megaphone", "webhook": "/api/webhooks/meta/", "fields": [
         F("META_APP_SECRET", "App secret", True), F("META_PAGE_ACCESS_TOKEN", "Page access token", True, "Needs the leads_retrieval permission"),
         F("META_VERIFY_TOKEN", "Webhook verify token", True)]},
-    {"id": "google", "title": "Google Ads lead forms", "icon": "search", "webhook": "/webhooks/google/", "fields": [
+    {"id": "google", "title": "Google Ads lead forms", "icon": "search", "webhook": "/api/webhooks/google/", "fields": [
         F("GOOGLE_ADS_WEBHOOK_KEY", "Webhook key", True, "Paste the same key in the Google lead form webhook settings")]},
     {"id": "s3", "title": "Amazon S3 (call recordings)", "icon": "cloud", "fields": [
         F("S3_BUCKET", "Bucket name", False, "Private bucket with all public access blocked"), F("AWS_REGION", "Region", False, "e.g. ap-south-1"),
         F("AWS_ACCESS_KEY_ID", "Access key ID", False, "IAM user limited to this bucket"), F("AWS_SECRET_ACCESS_KEY", "Secret access key", True),
         F("S3_KMS_KEY_ID", "KMS key ID (optional)", False, "Leave blank for AES-256 encryption"),
         F("S3_ENDPOINT_URL", "Custom endpoint (optional)", False, "Only for S3-compatible storage")]},
-    {"id": "telephony", "title": "Office-line calling (Exotel)", "icon": "phone", "webhook": "/webhooks/telephony/", "fields": [
+    {"id": "telephony", "title": "Office-line calling (Exotel)", "icon": "phone", "webhook": "/api/webhooks/telephony/", "fields": [
         F("EXOTEL_SID", "Account SID"), F("EXOTEL_API_KEY", "API key"), F("EXOTEL_API_TOKEN", "API token", True),
         F("EXOTEL_CALLER_ID", "ExoPhone (caller ID)"), F("EXOTEL_SUBDOMAIN", "API host", False, "Default api.exotel.com"),
         F("TELEPHONY_WEBHOOK_SECRET", "Callback secret", True)]},
@@ -86,7 +86,7 @@ def integrations(request):
                     "configured": all(f["set"] for f in fields if f["key"] not in OPTIONAL)})
     from leads.models import LeadSource
     sources = list(LeadSource.objects.filter(kind="website").values("id", "name", "token"))
-    return Response({"groups": out, "website_sources": sources, "website_url": f"{base}/webhooks/website/"})
+    return Response({"groups": out, "website_sources": sources, "website_url": f"{base}/api/webhooks/website/"})
 
 
 @api_view(["POST"])

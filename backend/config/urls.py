@@ -23,6 +23,7 @@ urlpatterns = [
     path("api/admin/integrations/", core_integrations.integrations),
     path("api/admin/integrations/test/", core_integrations.test_connection),
     path("webhooks/", include("leads.webhook_urls")),
+    path("api/webhooks/", include("leads.webhook_urls")),  # same endpoints; this path is proxied by BDMS nginx
 ]
 
 

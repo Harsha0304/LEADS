@@ -37,7 +37,7 @@ def call_lead(request, pk):
     if not u.phone:
         raise serializers.ValidationError("Your profile has no phone number; ask an admin to add it")
     from leads.models import normalize_phone
-    cb = f"{conf.PUBLIC_API_URL}/webhooks/telephony/?secret={conf.TELEPHONY_WEBHOOK_SECRET}"
+    cb = f"{conf.PUBLIC_API_URL}/api/webhooks/telephony/?secret={conf.TELEPHONY_WEBHOOK_SECRET}"
     try:
         sid = telephony.start_call(normalize_phone(u.phone), lead.phone, cb)
     except Exception:
