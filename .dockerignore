@@ -1,5 +1,5 @@
-web/node_modules
-web/dist
+webapp/node_modules
+webapp/dist
 backend/.venv
 backend/db.sqlite3
 backend/.env

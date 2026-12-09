@@ -24,3 +24,11 @@ Run the same image with command `python manage.py run_automations --loop` (claim
 ## After it is up
 Open https://leadscs.bizentrix.com, sign in with ADMIN_EMAIL, go to Integrations, set "Public https address" to the same URL.
 Health check path: `/api/auth/me/` returns 401 when the app is alive.
+
+## BDMS layout (important)
+BDMS serves the folder `web/` at the repo root with nginx and proxies the API to Django. Because the server's npm is too old to build,
+`web/` holds the **pre-built** site and the source lives in `webapp/`. After changing the website:
+
+    cd webapp && npm ci && npm run build && cd .. && rm -rf web && cp -r webapp/dist web
+
+then commit `web/` and redeploy in BDMS.

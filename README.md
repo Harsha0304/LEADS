@@ -5,7 +5,7 @@ Ad forms → leads → sales team calls & follows up → call recordings stored 
 ```
 Meta / Google / Website form ──webhook──▶ Django API ──▶ PostgreSQL
                                              ▲   │ presigned URLs
-        React dashboard (web/) ──────────────┤   ▼
+        React dashboard (webapp/) ──────────────┤   ▼
         Flutter Android app (mobile/) ───────┘  S3 (private, encrypted)
               └── audio uploaded DIRECTLY to S3 (never through the API)
 ```
@@ -13,7 +13,8 @@ Meta / Google / Website form ──webhook──▶ Django API ──▶ Postgre
 | Folder | What |
 |---|---|
 | `backend/` | Django + DRF API (auth, leads, follow-ups, recordings, webhooks, audit log) |
-| `web/` | React + TypeScript dashboard (managers & agents) |
+| `webapp/` | React + TypeScript dashboard source (managers & agents) |
+| `web/` | Pre-built copy of `webapp/dist`, served by BDMS nginx (see deploy/DEPLOY.md) |
 | `mobile/` | Flutter Android app (call, record, upload, update lead) |
 
 ## Run locally
