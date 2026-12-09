@@ -24,7 +24,7 @@ export default function SettingsPage({ isAdmin }: { isAdmin: boolean }) {
   const [c, setC] = useState<Cfg | null>(null);
   const [i, setI] = useState<Inc | null>(null);
   const [nr, setNr] = useState({ keyword: "", template: "" });
-  const [nt, setNt] = useState({ name: "", label: "", body: "", variables: "", purpose: "welcome" });
+  const [nt, setNt] = useState({ name: "", label: "", body: "", variables: "", purpose: "welcome", language: "en" });
   useEffect(() => { if (cfg.data) setC(cfg.data); }, [cfg.data]);
   useEffect(() => { if (inc.data) setI(inc.data); }, [inc.data]);
   if (!c || !i) return <SkelRows n={8} />;
@@ -37,7 +37,7 @@ export default function SettingsPage({ isAdmin }: { isAdmin: boolean }) {
   async function addRule(e: FormEvent) { e.preventDefault(); try { await api("/automation/rules/", { method: "POST", body: { keyword: nr.keyword, template: Number(nr.template) } }); setNr({ keyword: "", template: "" }); rules.reload(); toast("Rule added"); } catch (x: any) { toast(x.message, "err"); } }
   async function addTpl(e: FormEvent) {
     e.preventDefault();
-    try { await api("/whatsapp/templates/", { method: "POST", body: { ...nt, language: "en", variables: nt.variables.split(",").map((s) => s.trim()).filter(Boolean) } }); setNt({ name: "", label: "", body: "", variables: "", purpose: "welcome" }); tpls.reload(); toast("Template added"); }
+    try { await api("/whatsapp/templates/", { method: "POST", body: { ...nt, language: nt.language.trim() || "en", variables: nt.variables.split(",").map((s) => s.trim()).filter(Boolean) } }); setNt({ name: "", label: "", body: "", variables: "", purpose: "welcome", language: "en" }); tpls.reload(); toast("Template added"); }
     catch (x: any) { toast(x.message, "err"); }
   }
 
@@ -109,7 +109,8 @@ export default function SettingsPage({ isAdmin }: { isAdmin: boolean }) {
               <div className="form-2"><input placeholder="Meta template name" value={nt.name} onChange={(e) => setNt({ ...nt, name: e.target.value })} required /><input placeholder="Friendly label" value={nt.label} onChange={(e) => setNt({ ...nt, label: e.target.value })} /></div>
               <textarea rows={2} placeholder="Message body with {{1}} {{2}}" value={nt.body} onChange={(e) => setNt({ ...nt, body: e.target.value })} required />
               <div className="form-2"><input placeholder="Variables: first_name, campaign" value={nt.variables} onChange={(e) => setNt({ ...nt, variables: e.target.value })} />
-                <select value={nt.purpose} onChange={(e) => setNt({ ...nt, purpose: e.target.value })}><option value="welcome">Welcome</option><option value="nudge">Nudge</option><option value="general">General</option></select></div>
+                <input placeholder="Language code: en, en_US, hi, ta" value={nt.language} onChange={(e) => setNt({ ...nt, language: e.target.value })} required /></div>
+              <div className="form-2"><select value={nt.purpose} onChange={(e) => setNt({ ...nt, purpose: e.target.value })}><option value="welcome">Welcome</option><option value="nudge">Nudge</option><option value="general">General</option></select></div>
               <button className="btn secondary sm" style={{ justifySelf: "start" }}><Plus size={14} /> Add template</button>
             </form>}
           </div>
