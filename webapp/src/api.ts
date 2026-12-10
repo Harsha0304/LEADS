@@ -11,9 +11,21 @@ export const STATUSES: Record<string, string> = {
   negotiation: "Negotiation", won: "Won", lost: "Lost", unreachable: "Unreachable",
 };
 
+/** Turn whatever the server sent back into one readable sentence (never "null" or a raw JSON blob). */
+function errText(data: any): string {
+  const flat = (v: any): string => (Array.isArray(v) ? v.map(flat).join(" ") : v && typeof v === "object" ? Object.values(v).map(flat).join(" ") : String(v ?? ""));
+  if (typeof data === "string") return data;
+  if (data?.detail) return flat(data.detail);
+  if (data && typeof data === "object") {
+    const parts = Object.entries(data).map(([k, v]) => `${k.replace(/_/g, " ")}: ${flat(v)}`);
+    if (parts.length) return parts.join(" · ");
+  }
+  return "Something went wrong on the server. Please try again.";
+}
+
 export class ApiError extends Error {
   constructor(public status: number, public data: any) {
-    super(typeof data === "string" ? data : data?.detail ?? JSON.stringify(data));
+    super(errText(data));
   }
 }
 

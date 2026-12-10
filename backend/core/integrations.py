@@ -1,5 +1,7 @@
 """Admin-only: connect WhatsApp, Meta Lead Ads, Google Ads, S3 and telephony from the UI.
 Secrets are stored encrypted, are write-only (never sent back), and every change is audited."""
+import re
+
 import requests
 from botocore.exceptions import BotoCoreError, ClientError
 from rest_framework import serializers
@@ -126,18 +128,42 @@ def _t_meta():
     return f"Token is valid for {d.get('name', 'your page')}."
 
 
+def _xml(text, tag):
+    m = re.search(rf"<{tag}>(.*?)</{tag}>", text or "", re.S)
+    return m.group(1).strip() if m else ""
+
+
 def _t_s3():
+    """Does what a phone does, end to end: upload a tiny file, check it arrived, play it back.
+    A pass here means call recordings will really be saved, not just that the bucket can be listed."""
     from recordings import storage
     if not conf.S3_BUCKET:
         raise ValueError("Enter the bucket name first.")
     try:
         storage.s3().head_bucket(Bucket=conf.S3_BUCKET)
         storage.s3().list_objects_v2(Bucket=conf.S3_BUCKET, MaxKeys=1)
-    except ClientError as e:
-        code = e.response.get("Error", {}).get("Code", "")
-        raise ValueError({"403": "Access denied: check the keys and the IAM policy.", "404": "Bucket not found: check the name and region.",
-                          "NoSuchBucket": "Bucket not found: check the name and region.", "InvalidAccessKeyId": "Access key ID is not valid.",
-                          "SignatureDoesNotMatch": "Secret access key is wrong."}.get(code, f"S3 said: {code}"))
-    except BotoCoreError as e:
-        raise ValueError(f"Could not reach S3: {e}")
-    return f"Bucket {conf.S3_BUCKET} is reachable and the keys can read it."
+    except (ClientError, BotoCoreError) as e:
+        raise ValueError(f"Cannot open the bucket. {storage.explain(e)}")
+    key, payload = "recordings/_connection-test.m4a", b"cs-leads connection test"  # inside recordings/, which the IAM policy allows
+    try:
+        post = storage.presign_upload(key, "audio/mp4")
+        r = requests.post(post["url"], data=post["fields"], files={"file": ("test.m4a", payload, "audio/mp4")}, timeout=20)
+    except (ClientError, BotoCoreError) as e:
+        raise ValueError(f"Could not prepare an upload. {storage.explain(e)}")
+    except requests.RequestException as e:
+        raise ValueError(f"The test upload could not reach storage ({type(e).__name__}). Check the region and the custom endpoint.")
+    if r.status_code >= 300:
+        code = _xml(r.text, "Code")
+        more = "" if code in storage._REASONS else f" {_xml(r.text, 'Message')[:120]}"
+        raise ValueError(f"Storage refused the test upload. {storage.reason(code)}{more}")
+    try:
+        storage.head(key)
+    except (ClientError, BotoCoreError) as e:
+        raise ValueError(f"The test file was uploaded but the server cannot read it back. {storage.explain(e)}")
+    try:
+        got = requests.get(storage.presign_download(key, "audio/mp4"), timeout=20)
+    except (ClientError, BotoCoreError, requests.RequestException) as e:
+        raise ValueError(f"The test file was stored but could not be played back ({type(e).__name__}).")
+    if got.status_code != 200 or got.content != payload:
+        raise ValueError(f"The test file was stored but could not be played back (HTTP {got.status_code}). {storage.reason(_xml(got.text, 'Code'))}")
+    return f"Storage works: a test file was uploaded, checked and played back. Phone recordings will be saved in {conf.S3_BUCKET}."

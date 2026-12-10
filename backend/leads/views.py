@@ -1,5 +1,7 @@
+from collections import Counter
 from datetime import timedelta
 
+from django.db import transaction
 from django.db.models import Count, Max, Min, Q
 from django.db.models.functions import TruncDate
 from django.utils import timezone
@@ -96,6 +98,15 @@ def refresh_next_followup(lead):
     Lead.objects.filter(pk=lead.pk).update(next_followup_at=nxt.due_at if nxt else None)
 
 
+BULK_ASSIGN_MAX = 2000  # one request moves at most this many leads (keeps the transaction short)
+
+
+def _bulk_note(old_name, agent):
+    if agent:
+        return f"Reassigned from {old_name} to {agent.name}" if old_name else f"Assigned to {agent.name}"
+    return f"Returned to the claim pool (was with {old_name})" if old_name else "Returned to the claim pool"
+
+
 class LeadViewSet(viewsets.ModelViewSet):
     serializer_class = LeadSerializer
     filter_backends = [DjangoFilterBackend, LeadSearch, filters.OrderingFilter]
@@ -182,6 +193,61 @@ class LeadViewSet(viewsets.ModelViewSet):
         nt.notify([agent], "new_lead", f"Lead assigned to you: {lead.name or 'lead'}", f"By {request.user.name}", lead)
         audit.log(request, "lead.assigned", lead, agent=agent.pk)
         return Response(LeadSerializer(lead, context={"request": request}).data)
+
+    @action(detail=False, methods=["post"], url_path="bulk-assign", permission_classes=[Perm("leads.assign")])
+    def bulk_assign(self, request):
+        """Reassign many leads in one go.
+
+        Body: {"agent": <id> | null, "ids": [..]}  or  {"agent": .., "all_matching": true}.
+        With all_matching the same ?status=&assigned_to=&search= query string the list uses is applied, so
+        "select everything that matches" moves exactly what the manager is looking at, across all pages.
+        agent = null returns the leads to the claim pool."""
+        raw = request.data.get("agent")
+        agent = None
+        if raw not in (None, ""):
+            try:
+                agent = User.objects.get(pk=raw, is_active=True, role=User.Role.AGENT)
+            except (User.DoesNotExist, ValueError, TypeError):
+                raise serializers.ValidationError({"detail": "Choose an active agent"})
+        if request.data.get("all_matching") is True:
+            qs, mode = self.filter_queryset(self.get_queryset()), "filter"
+        else:
+            try:
+                ids = [int(i) for i in (request.data.get("ids") or [])]
+            except (TypeError, ValueError):
+                raise serializers.ValidationError({"detail": "Invalid lead selection"})
+            if not ids:
+                raise serializers.ValidationError({"detail": "Select at least one lead"})
+            qs, mode = self.get_queryset().filter(pk__in=ids), "ids"
+        matched = qs.count()
+        todo = qs.exclude(assigned_to=agent) if agent else qs.filter(assigned_to__isnull=False)
+        rows = list(todo.values_list("pk", "assigned_to_id", "assigned_to__name"))
+        if len(rows) > BULK_ASSIGN_MAX:
+            raise serializers.ValidationError({"detail": f"That is {len(rows)} leads at once. Narrow the filters to {BULK_ASSIGN_MAX} or fewer and try again."})
+        out = {"id": agent.pk, "name": agent.name} if agent else None
+        if not rows:
+            return Response({"updated": 0, "skipped": matched, "agent": out})
+        now = timezone.now()
+        pks = [r[0] for r in rows]
+        with transaction.atomic():
+            for i in range(0, len(pks), 500):
+                chunk = pks[i:i + 500]
+                Lead.objects.filter(pk__in=chunk).update(assigned_to=agent, assigned_at=now if agent else None, updated_at=now)
+                if agent:  # open follow-ups move with the lead, exactly like a single reassign
+                    FollowUp.objects.filter(lead_id__in=chunk, done=False).update(agent=agent)
+            Activity.objects.bulk_create(
+                [Activity(lead_id=pk, user=request.user, kind=Activity.Kind.ASSIGN, body=_bulk_note(old, agent)) for pk, _, old in rows],
+                batch_size=500)
+        n = len(pks)
+        plural = "" if n == 1 else "s"
+        if agent:
+            nt.notify([agent], "system", f"{n} lead{plural} assigned to you", f"By {request.user.name}")
+        for uid, k in Counter(r[1] for r in rows if r[1] and (not agent or r[1] != agent.pk)).items():
+            who = f"to {agent.name}" if agent else "back to the claim pool"
+            nt.notify(User.objects.filter(pk=uid), "system", f"{k} of your leads {'was' if k == 1 else 'were'} reassigned",
+                      f"{request.user.name} moved {'it' if k == 1 else 'them'} {who}")
+        audit.log(request, "lead.bulk_assigned", count=n, agent=agent.pk if agent else None, mode=mode)
+        return Response({"updated": n, "skipped": matched - n, "agent": out})
 
     @action(detail=True, methods=["post"])
     def followup(self, request, pk=None):

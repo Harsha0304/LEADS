@@ -80,8 +80,11 @@ class _LeadScreenState extends State<LeadScreen> {
     final secs = await _recorder.stopAndQueue();
     if (!mounted) return;
     setState(() {});
-    _snack('Call recorded (${secs ~/ 60}m ${secs % 60}s). Uploading…');
-    UploadQueue.flush().then((left) { if (mounted && left > 0) _snack('Upload pending; will retry when online'); });
+    _snack('Call recorded (${secs ~/ 60}m ${secs % 60}s). Saved on your phone, uploading…');
+    final left = await UploadQueue.flush(force: true); // joins the upload that is already running
+    if (!mounted) return;
+    final why = UploadQueue.status.value.lastError;
+    _snack(left == 0 ? 'Recording uploaded.' : 'Recording is safe on your phone. ${why.isEmpty ? '' : '$why '}It will upload by itself when this is fixed.');
   }
 
   /// Fallback: pick an existing audio file (e.g. from the phone's own recorder) and upload it.
@@ -95,7 +98,7 @@ class _LeadScreenState extends State<LeadScreen> {
     final dir = await getApplicationSupportDirectory();
     final copy = await File(src).copy('${dir.path}/manual_${DateTime.now().millisecondsSinceEpoch}.$ext');
     await UploadQueue.add(PendingUpload(copy.path, widget.leadId, types[ext]!, File(src).lastModifiedSync().toUtc().toIso8601String(), 0, false, 'manual'));
-    _snack('Queued for upload');
+    _snack('Saved on your phone and uploading. If it cannot upload now it will retry by itself.');
   }
 
   /// Preferred path: the office line rings this phone, then connects the customer. Exotel records both sides.

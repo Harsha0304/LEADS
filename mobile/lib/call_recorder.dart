@@ -56,21 +56,30 @@ class CallRecorder {
     return true;
   }
 
-  /// Stops and queues the file for upload. Returns the recorded seconds.
+  bool _stopping = false;
+
+  /// Stops the recording and puts the file in the upload queue, which saves it on the phone straight away and uploads
+  /// it in the background (retrying by itself if that fails). Returns the recorded seconds.
   Future<int> stopAndQueue() async {
-    await _sub?.cancel();
-    _sub = null;
-    final path = await _rec.stop();
-    final secs = elapsed.inSeconds;
-    final started = _start ?? DateTime.now();
-    final lead = _leadId;
-    final consent = _consent;
-    _path = null;
-    _start = null;
-    if (path != null && lead != null && await File(path).exists()) {
-      await UploadQueue.add(PendingUpload(path, lead, 'audio/mp4', started.toUtc().toIso8601String(), secs, consent, 'app'));
+    if (_stopping || _path == null) return 0; // the call-ended signal and the stop button can both fire
+    _stopping = true;
+    try {
+      await _sub?.cancel();
+      _sub = null;
+      final path = await _rec.stop();
+      final secs = elapsed.inSeconds;
+      final started = _start ?? DateTime.now();
+      final lead = _leadId;
+      final consent = _consent;
+      _path = null;
+      _start = null;
+      if (path != null && lead != null && await File(path).exists()) {
+        await UploadQueue.add(PendingUpload(path, lead, 'audio/mp4', started.toUtc().toIso8601String(), secs, consent, 'app'));
+      }
+      return secs;
+    } finally {
+      _stopping = false;
     }
-    return secs;
   }
 
   Future<void> dispose() async {

@@ -1,11 +1,14 @@
-import { FormEvent, ReactNode, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { LayoutDashboard, Users, KanbanSquare, BellRing, Mic, UsersRound, ShieldCheck, Search, Moon, Sun, LogOut, Menu, Flame, MessageCircle, Trophy, BarChart3, Settings, Clock3, Command, PlugZap, KeyRound } from "lucide-react";
+import { LayoutDashboard, Users, KanbanSquare, BellRing, Mic, UsersRound, ShieldCheck, Search, Moon, Sun, LogOut, Menu, Flame, MessageCircle, Trophy, BarChart3, Settings, Clock3, Command, PlugZap, KeyRound, CircleQuestionMark } from "lucide-react";
 import { api, can, logout, restore, setLogoutHandler, User } from "./api";
 import { Avatar, ToastProvider } from "./ui";
 import Notifications from "./Notifications";
 import CommandPalette, { Cmd } from "./CommandPalette";
 import { LocationShare, ShiftWidget, usePresence } from "./Presence";
+import Tour from "./Tour";
+import { tourSteps } from "./guide";
+import Profile from "./pages/Profile";
 import Attendance from "./pages/Attendance";
 import Pool from "./pages/Pool";
 import WhatsApp from "./pages/WhatsApp";
@@ -45,18 +48,35 @@ export default function App() {
   const nav = useNavigate();
   const loc = useLocation();
   const [cmdk, setCmdk] = useState(false);
+  const [tour, setTour] = useState(false);
   const pres = usePresence(!!user);
   useEffect(() => {
     const h = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setCmdk((o) => !o); } };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, []);
-  const signOut = async () => { try { await api("/attendance/clock-out/", { method: "POST" }); } catch { /* offline */ } logout(); setUser(null); };
+  const signOut = async () => { try { await api("/attendance/clock-out/", { method: "POST" }); } catch { /* offline */ } logout(); setTour(false); setUser(null); };
 
   useEffect(() => {
-    setLogoutHandler(() => { logout(); setUser(null); });
+    setLogoutHandler(() => { logout(); setTour(false); setUser(null); });
     restore().then(setUser).catch(() => setUser(null)).finally(() => setReady(true));
   }, []);
+
+  // Tutorial: starts by itself the first time a person signs in on this browser, and any time from the ? button or Profile.
+  const steps = useMemo(() => (user ? tourSteps(user) : []), [user]);
+  const tourKey = user ? `tour_done_${user.id}` : "";
+  useEffect(() => {
+    if (!tourKey) return;
+    let seen = true;
+    try { seen = !!localStorage.getItem(tourKey); } catch { /* storage blocked: don't nag */ }
+    if (seen) return;
+    const t = setTimeout(() => setTour(true), 1200);
+    return () => clearTimeout(t);
+  }, [tourKey]);
+  const closeTour = useCallback(() => {
+    setTour(false); setMenu(false);
+    try { if (tourKey) localStorage.setItem(tourKey, "1"); } catch { /* private mode */ }
+  }, [tourKey]);
   useEffect(() => setMenu(false), [loc.pathname]);
   useEffect(() => {
     if (user) api<{ kpis: { overdue_followups: number; unassigned: number; unread_whatsapp: number } }>("/dashboard/")
@@ -71,6 +91,7 @@ export default function App() {
   const go = (to: string) => () => nav(to);
   const commands: Cmd[] = [
     { id: "p-dash", label: "Dashboard", group: "Go to", run: go("/") }, { id: "p-pool", label: "New leads (claim pool)", group: "Go to", run: go("/pool") },
+    { id: "p-profile", label: "My profile, password & feature guide", group: "Go to", run: go("/profile") },
     { id: "p-leads", label: "My leads", group: "Go to", run: go("/leads") }, ...(P("pipeline.board") ? [{ id: "p-board", label: "Pipeline board", group: "Go to", run: go("/leads?view=board") }] : []),
     { id: "p-wa", label: "WhatsApp inbox", group: "Go to", run: go("/whatsapp") }, { id: "p-fu", label: "Follow-ups", group: "Go to", run: go("/followups") },
     { id: "p-rec", label: "Call library", group: "Go to", run: go("/recordings") }, { id: "p-lb", label: "Leaderboard", group: "Go to", run: go("/leaderboard") },
@@ -79,12 +100,14 @@ export default function App() {
     ...(P("users.manage") ? [{ id: "p-team", label: "Team", group: "Go to", run: go("/team") }] : []),
     ...(P("settings.view") ? [{ id: "p-set", label: "Automation & setup", group: "Go to", run: go("/settings") }] : []),
     ...(P("integrations.manage") ? [{ id: "p-int", label: "Integrations (WhatsApp, S3)", group: "Go to", run: go("/integrations") }, { id: "p-roles", label: "Roles & access", group: "Go to", run: go("/roles") }] : []),
+    { id: "a-tour", label: "Start the tutorial", group: "Actions", icon: <CircleQuestionMark size={16} />, run: () => setTour(true) },
     { id: "a-theme", label: "Toggle dark mode", group: "Actions", icon: <Moon size={16} />, run: toggleTheme },
     { id: "a-out", label: "Sign out", group: "Actions", icon: <LogOut size={16} />, run: signOut },
   ];
   const search = (e: FormEvent) => { e.preventDefault(); nav(`/leads?search=${encodeURIComponent(q)}`); };
+  const tid = (to: string) => (to === "/" ? "dashboard" : to.startsWith("/leads?view=board") ? "pipeline" : to.slice(1));
   const link = (to: string, icon: ReactNode, label: string, badge?: number) => (
-    <NavLink to={to} end={to === "/"} className={({ isActive }) => {
+    <NavLink to={to} end={to === "/"} data-tour={`nav-${tid(to)}`} className={({ isActive }) => {
       const board = loc.pathname === "/leads" && loc.search.includes("view=board");
       if (to === "/leads?view=board") return board ? "active" : "";
       if (to === "/leads") return isActive && !board ? "active" : "";
@@ -119,8 +142,10 @@ export default function App() {
             {P("audit.view") && link("/audit", <ShieldCheck size={18} />, "Audit log")}
           </nav>
           <div className="side-foot">
-            <Avatar name={user.name} />
-            <div className="who"><b>{user.name}</b><span>{user.role}</span></div>
+            <NavLink to="/profile" className="side-me" data-tour="profile" title="Your profile, tutorial and password" aria-label={`${user.name}, open your profile`}>
+              <Avatar name={user.name} />
+              <div className="who"><b>{user.name}</b><span>{user.role}</span></div>
+            </NavLink>
             <button className="btn ghost icon" style={{ color: "var(--nav-text)" }} title="Sign out" aria-label="Sign out" onClick={signOut}><LogOut size={17} /></button>
           </div>
         </aside>
@@ -131,11 +156,12 @@ export default function App() {
             <form className="search" onSubmit={search} role="search">
               <Search size={16} /><input placeholder="Search leads by name, phone, city…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search leads" />
             </form>
-            <button className="btn secondary sm hide-sm" onClick={() => setCmdk(true)} aria-label="Open command palette"><Command size={14} /> <span className="kbd">Ctrl K</span></button>
+            <button className="btn secondary sm hide-sm" data-tour="cmdk" onClick={() => setCmdk(true)} aria-label="Open command palette"><Command size={14} /> <span className="kbd">Ctrl K</span></button>
             <div className="grow" />
             <ShiftWidget worked={pres.worked} since={pres.st?.login_at ?? null} />
             <Notifications isAgent={P("leads.claim")} />
-            <button className="btn secondary icon" onClick={toggleTheme} aria-label="Toggle dark mode" title="Toggle theme">{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button>
+            <button className="btn secondary icon" data-tour="theme" onClick={toggleTheme} aria-label="Toggle dark mode" title="Toggle theme">{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button>
+            <button className="btn secondary icon" data-tour="help" onClick={() => setTour(true)} aria-label="Start the tutorial" title="Tutorial: what is what"><CircleQuestionMark size={17} /></button>
           </header>
           {user.role !== "admin" && <LocationShare active={!!pres.st?.track_location} />}
           <main className="content">
@@ -144,6 +170,7 @@ export default function App() {
               <Route path="/leads" element={<Leads user={user} />} />
               <Route path="/leads/:id" element={<LeadDetail user={user} />} />
               <Route path="/pool" element={<Pool user={user} />} />
+              <Route path="/profile" element={<Profile user={user} onTour={() => setTour(true)} onSignOut={signOut} />} />
               {(P("whatsapp.send") || P("whatsapp.view_all")) && <Route path="/whatsapp" element={<WhatsApp />} />}
               {P("leaderboard.view") && <Route path="/leaderboard" element={<Leaderboard />} />}
               {P("reports.view") && <Route path="/reports" element={<Reports />} />}
@@ -152,7 +179,7 @@ export default function App() {
               {P("attendance.view") && <Route path="/attendance" element={<Attendance canTrail={P("location.view")} canManage={P("location.manage")} />} />}
               {P("settings.view") && <Route path="/settings" element={<SettingsPage isAdmin={P("settings.manage")} />} />}
               <Route path="/followups" element={<FollowUps />} />
-              <Route path="/recordings" element={<Recordings />} />
+              <Route path="/recordings" element={<Recordings user={user} />} />
               {P("users.manage") && <Route path="/team" element={<Team isAdmin />} />}
               {P("audit.view") && <Route path="/audit" element={<Audit />} />}
               <Route path="*" element={<Navigate to="/" />} />
@@ -161,6 +188,7 @@ export default function App() {
         </div>
       </div>
       <CommandPalette open={cmdk} onClose={() => setCmdk(false)} commands={commands} />
+      {tour && <Tour steps={steps} onClose={closeTour} setMenu={setMenu} />}
     </ToastProvider>
   );
 }
