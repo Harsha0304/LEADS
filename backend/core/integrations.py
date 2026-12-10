@@ -58,6 +58,10 @@ def _preview(f):
 @api_view(["GET", "PATCH"])
 @permission_classes([Perm("integrations.manage")])
 def integrations(request):
+    # Always show what is really stored. gunicorn runs several workers, each with its own short-lived copy of
+    # the settings (core/dynamic.py), and a Save only refreshes the worker that handled it. Without this, the
+    # reload right after a Save could land on another worker and show empty fields and "Not connected".
+    invalidate()
     if request.method == "PATCH":
         vals = request.data.get("values")
         if not isinstance(vals, dict):
@@ -94,6 +98,7 @@ def integrations(request):
 @api_view(["POST"])
 @permission_classes([Perm("integrations.manage")])
 def test_connection(request):
+    invalidate()  # test what was just saved, not another worker's older copy
     tests = {"whatsapp": _t_whatsapp, "meta": _t_meta, "s3": _t_s3}
     g = request.data.get("group")
     if g not in tests:

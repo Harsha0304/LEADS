@@ -1,5 +1,7 @@
 """`conf.NAME` returns the value an admin saved in the UI, falling back to the environment/settings.
-Short cache so changes apply within seconds on every worker."""
+Short cache (per worker process) so changes apply within seconds on every worker. invalidate() only clears
+the calling process's copy, so the admin Integrations screen and its Test connection call it first and
+never show or test a stale copy."""
 import time
 
 from django.conf import settings
