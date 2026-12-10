@@ -4,6 +4,7 @@ from rest_framework.test import APITestCase
 
 from accounts import rbac
 from accounts.models import RolePermission, User
+from core.crypto import encrypt
 from core.dynamic import conf, invalidate
 from core.models import AuditLog, IntegrationSetting
 
@@ -118,3 +119,45 @@ class IntegrationTests(APITestCase):
         self.client.patch("/api/admin/integrations/", {"values": {"S3_BUCKET": "b", "AWS_REGION": "ap-south-1", "AWS_ACCESS_KEY_ID": "AKIATEST12345", "AWS_SECRET_ACCESS_KEY": "s3cr3t-s3cr3t"}}, format="json")
         c = storage.s3()
         self.assertEqual(c._request_signer._credentials.access_key, "AKIATEST12345")
+
+
+class OtherWorkerSavedTests(APITestCase):
+    """gunicorn runs several workers and each keeps its own 8-second copy of the saved settings. A Save only
+    refreshes the worker that handled it, so the next request can land on a worker that has not noticed yet.
+    Here the DB row is written without telling this process, exactly as another worker's Save would."""
+    URL = "/api/admin/integrations/"
+
+    def setUp(self):
+        rbac.invalidate()
+        invalidate()
+        self.client.force_authenticate(mk("ad@x.com", "admin"))
+        self.client.get(self.URL)  # this worker now holds a fresh "nothing is saved" copy
+
+    def other_worker_saves(self, key, value):
+        IntegrationSetting.objects.update_or_create(key=key, defaults={"value_encrypted": encrypt(value)})
+
+    def test_the_integrations_screen_shows_a_save_made_on_another_worker(self):
+        self.other_worker_saves("S3_BUCKET", "the-bucket")
+        s3 = next(g for g in self.client.get(self.URL).json()["groups"] if g["id"] == "s3")
+        bucket = next(f for f in s3["fields"] if f["key"] == "S3_BUCKET")
+        self.assertEqual((bucket["set"], bucket["value"], bucket["source"]), (True, "the-bucket", "ui"))
+
+    def test_the_card_turns_connected_as_soon_as_every_field_is_saved(self):
+        for key, value in {"S3_BUCKET": "b", "AWS_REGION": "ap-south-1", "AWS_ACCESS_KEY_ID": "AKIATEST12345", "AWS_SECRET_ACCESS_KEY": "s3cr3t-s3cr3t"}.items():
+            self.other_worker_saves(key, value)
+        s3 = next(g for g in self.client.get(self.URL).json()["groups"] if g["id"] == "s3")
+        self.assertTrue(s3["configured"])
+
+    def test_a_removal_made_on_another_worker_shows_too(self):
+        self.other_worker_saves("S3_BUCKET", "the-bucket")
+        invalidate()
+        self.client.get(self.URL)  # this worker now holds a fresh copy that includes the bucket
+        IntegrationSetting.objects.filter(key="S3_BUCKET").delete()
+        s3 = next(g for g in self.client.get(self.URL).json()["groups"] if g["id"] == "s3")
+        self.assertFalse(next(f for f in s3["fields"] if f["key"] == "S3_BUCKET")["set"])
+
+    def test_test_connection_checks_what_was_just_saved_not_an_old_copy(self):
+        self.other_worker_saves("S3_BUCKET", "the-bucket")
+        with mock.patch("core.integrations._t_s3", side_effect=lambda: f"bucket={conf.S3_BUCKET}"):
+            r = self.client.post(self.URL + "test/", {"group": "s3"}, format="json").json()
+        self.assertEqual(r, {"ok": True, "message": "bucket=the-bucket"})
