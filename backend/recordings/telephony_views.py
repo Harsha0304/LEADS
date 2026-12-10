@@ -24,7 +24,10 @@ log = logging.getLogger(__name__)
 
 @api_view(["POST"])
 def call_lead(request, pk):
-    """Agent taps 'Call via office line': rings the agent's phone, then bridges the customer."""
+    """Agent taps 'Call via office line' in the Android app: rings the agent's phone, then bridges the customer.
+    Calls are only ever started from the app. The website has no call button, and this refuses it too."""
+    if request.headers.get("X-Client", "").lower() != "app":
+        return Response({"detail": "Calls can only be started from the Android app."}, status=403)
     if not telephony.configured():
         raise serializers.ValidationError("Cloud telephony is not configured")
     u = request.user

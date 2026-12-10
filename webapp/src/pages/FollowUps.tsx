@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { CheckCheck, PartyPopper, Phone } from "lucide-react";
+import { CheckCheck, PartyPopper } from "lucide-react";
 import { api } from "../api";
 import { Avatar, Empty, SkelRows, fmtDateTime, useFetch, useToast } from "../ui";
 
@@ -30,7 +30,6 @@ export default function FollowUps() {
               <div key={f.id} className={`fu-row ${g.key === "overdue" ? "late" : ""}`}>
                 <Avatar name={f.lead_name || f.lead_phone} />
                 <div className="grow"><Link to={`/leads/${f.lead}`}><b>{f.lead_name || f.lead_phone}</b></Link><div className="t2 small">{fmtDateTime(f.due_at)}{f.note ? ` · ${f.note}` : ""}</div></div>
-                <a className="btn secondary sm hide-sm" href={`tel:${f.lead_phone}`}><Phone size={14} /> Call</a>
                 <button className="btn sm" onClick={() => done(f.id)}><CheckCheck size={14} /> Done</button>
               </div>
             ))}

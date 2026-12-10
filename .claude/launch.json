@@ -10,7 +10,7 @@
     {
       "name": "web",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "C:\\Users\\Harsha\\Desktop\\Bizentrix\\CS-Promoters\\LEADS\\web", "run", "dev"],
+      "runtimeArgs": ["--prefix", "C:\\Users\\Harsha\\Desktop\\Bizentrix\\CS-Promoters\\LEADS\\webapp", "run", "dev"],
       "port": 5173
     }
   ]

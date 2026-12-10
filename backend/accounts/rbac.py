@@ -11,7 +11,7 @@ PERMISSIONS = {
     "leads.assign":        ("Leads", "Assign / reassign leads", "web"),
     "leads.view_phone":    ("Leads", "See full customer phone numbers", "both"),
     "pipeline.board":      ("Leads", "Pipeline board (drag & drop)", "web"),
-    "calls.office_line":   ("Calling", "Call through the office line (recorded)", "both"),
+    "calls.office_line":   ("Calling", "Call through the office line (recorded)", "app"),
     "calls.sim_record":    ("Calling", "Record SIM calls from the app", "app"),
     "recordings.view_all": ("Calling", "Listen to every team recording", "web"),
     "whatsapp.send":       ("WhatsApp", "Send WhatsApp from the company number", "both"),

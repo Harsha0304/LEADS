@@ -3,6 +3,15 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'config.dart';
 
+/// A failed API call. `toString()` is the plain message that is safe to show, so `'$e'` keeps working everywhere.
+class ApiError implements Exception {
+  ApiError(this.message, [this.status]);
+  final String message;
+  final int? status; // null: the request never reached the server (no internet, timeout)
+  @override
+  String toString() => message;
+}
+
 /// JWT client. Tokens are kept in Android Keystore-backed secure storage.
 /// Access token expires in 15 min; a 401 triggers one silent refresh, then retries.
 class Api {
@@ -17,6 +26,9 @@ class Api {
 
   /// What this person's role allows, set by an admin in Roles & access on the website.
   bool can(String p) => perms.contains(p);
+
+  /// True while there is a session to act with (false after sign-out or an expired login).
+  bool get signedIn => _access != null;
 
   Future<void> _saveUser(Map u) async {
     perms = List<String>.from(u['permissions'] ?? const []);
@@ -81,11 +93,21 @@ class Api {
     } on DioException catch (e) {
       if (e.response?.statusCode == 401) {
         if (retry && await _refresh()) return _send(method, path, data: data, query: query, retry: false);
+        _access = null; // the login is no longer valid; background work must stop using it
         onSignedOut?.call();
       }
-      final d = e.response?.data;
-      throw (d is Map && d['detail'] != null) ? d['detail'].toString() : (d?.toString() ?? 'Network error');
+      throw ApiError(_messageFor(e), e.response?.statusCode);
     }
+  }
+
+  static String _messageFor(DioException e) {
+    final status = e.response?.statusCode;
+    if (status == null) return 'No internet connection, or the server cannot be reached.';
+    final d = e.response?.data;
+    if (d is Map && d['detail'] != null) return d['detail'].toString();
+    if (d is List && d.isNotEmpty) return d.join(' ');
+    if (d is Map && d.isNotEmpty) return d.values.map((v) => v is List ? v.join(' ') : '$v').join(' '); // field errors
+    return 'Server error ($status). Please try again.'; // e.g. an HTML error page
   }
 
   Future<dynamic> get(String p, {Map<String, dynamic>? query}) async => (await _send('GET', p, query: query)).data;

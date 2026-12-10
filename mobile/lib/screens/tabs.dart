@@ -87,7 +87,7 @@ class _TodayState extends _Loading<TodayTab> {
   Future<void> fetch() async {
     final d = await Api.instance.get('/dashboard/');
     k = d['kpis'] ?? d;
-    UploadQueue.flush();
+    UploadQueue.flush(force: true); // pulling to refresh also retries any recording still on the phone
   }
 
   @override

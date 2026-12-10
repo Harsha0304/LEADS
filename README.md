@@ -52,7 +52,7 @@ Every new lead is de-duplicated by phone (repeat enquiries are added to the exis
 
 ## Cloud telephony recording (Exotel) – recommended
 
-"Call via office line" (web + app): Exotel rings the agent's phone, then the customer, and records **both sides**. When the call ends Exotel calls `POST /webhooks/telephony/?secret=…`; the backend downloads the recording (only from `*.exotel.com`, HTTPS) and stores it encrypted in your S3 bucket as a normal recording on the lead, plus a timeline entry. Calls with no recording are logged too.
+"Call via office line" (**Android app only**; the website has no call buttons and the API refuses office-line calls that do not come from the app): Exotel rings the agent's phone, then the customer, and records **both sides**. When the call ends Exotel calls `POST /webhooks/telephony/?secret=…`; the backend downloads the recording (only from `*.exotel.com`, HTTPS) and stores it encrypted in your S3 bucket as a normal recording on the lead, plus a timeline entry. Calls with no recording are logged too.
 
 Setup: get an Exotel account + ExoPhone, fill `EXOTEL_*`, `PUBLIC_API_URL` and a long random `TELEPHONY_WEBHOOK_SECRET` in `backend/.env`, and set each agent's **phone** in Django admin (that's the number that rings). Set `TELEPHONY_ANNOUNCES_RECORDING=1` only after configuring a "this call is recorded" announcement on the ExoPhone/flow, otherwise recordings are flagged "consent not confirmed".
 
@@ -86,7 +86,7 @@ How it works: the phone asks the API for a **presigned POST** (valid 15 min, loc
 - No delete endpoints for leads or recordings. Recordings are write-once evidence.
 - Webhooks verify the sender; website token compared in constant time.
 - HTTPS-only + HSTS, secure cookies, nosniff, frame deny, strict CORS allow-list when `DJANGO_DEBUG=0`.
-- Android: tokens in Keystore-backed secure storage; recordings saved in app-private storage and deleted only after S3 confirms; agent must acknowledge the recording announcement before each call; every recording stores `consent_announced`.
+- Android: tokens in Keystore-backed secure storage; recordings saved in app-private storage and deleted only after S3 confirms (if the upload fails, e.g. no signal or S3 not connected yet, the app retries by itself: 15 s, 30 s, 1 min, 2 min, 5 min, 10 min, then every 15 min, and again whenever the app is opened; a banner shows what is waiting and "Retry now"; every try carries the same id so the server never stores duplicates); agent must acknowledge the recording announcement before each call; every recording stores `consent_announced`.
 
 ## IMPORTANT: Android call recording limits
 
@@ -175,4 +175,4 @@ The two clients are deliberately different tools.
 Admin > **Roles & access** is a matrix of toggles per role (manager, agent). Each permission is tagged Desktop / Android / Both. Includes `Sign in on desktop website` and `Sign in on Android app`, so a role can be kept off a client entirely. Admin always keeps everything, and Integrations and Roles can never be delegated. Changes apply within seconds; every change is audited.
 
 ### Connect WhatsApp, S3, Meta, Google, Exotel from the UI (no .env editing)
-Admin > **Integrations**. Paste credentials, Save, press **Test connection** (WhatsApp, Meta, S3). Secrets are encrypted at rest (Fernet; set `FIELD_ENCRYPTION_KEY` in production, otherwise derived from `SECRET_KEY`), are never sent back to the browser (only the last 4 characters), and every change is audit-logged by key name only. Values saved in the UI override environment variables. The webhook URLs to paste into Meta/Exotel are shown on each card (set the public address first).
+Admin > **Integrations**. Paste credentials, Save, press **Test connection** (WhatsApp, Meta, S3). For S3 the test does what a phone does: uploads a tiny file, checks it arrived and plays it back, and names the fix if any step fails. Until S3 shows **Connected** no recording can be saved, and the Call library says so. Secrets are encrypted at rest (Fernet; set `FIELD_ENCRYPTION_KEY` in production, otherwise derived from `SECRET_KEY`), are never sent back to the browser (only the last 4 characters), and every change is audit-logged by key name only. Values saved in the UI override environment variables. The webhook URLs to paste into Meta/Exotel are shown on each card (set the public address first).

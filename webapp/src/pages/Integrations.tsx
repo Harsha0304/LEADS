@@ -11,7 +11,7 @@ const TESTABLE = ["whatsapp", "meta", "s3"];
 const rand = () => Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => b.toString(16).padStart(2, "0")).join("");
 const STEPS: Record<string, string[]> = {
   whatsapp: ["Create a WhatsApp Business account and add your number in Meta Business Manager.", "Create a System User token with whatsapp_business_messaging and paste it below.", "Click Save, then in Meta > WhatsApp > Configuration set the webhook URL below and the same verify token. Subscribe to \"messages\".", "Press Test connection."],
-  s3: ["Create a private S3 bucket (Block all public access = ON, default encryption on).", "Create an IAM user allowed only s3:PutObject, s3:GetObject and s3:ListBucket on that bucket.", "Paste the bucket, region and keys, Save, then Test connection."],
+  s3: ["Easiest: on a PC signed in to AWS, run deploy\\setup-aws-s3.ps1. It creates the bucket and the limited IAM user and prints the values to paste below.", "Or by hand: a private S3 bucket (Block all public access = ON, default encryption on) and an IAM user allowed only s3:PutObject and s3:GetObject on recordings/* plus s3:ListBucket on the bucket.", "Paste the bucket, region and keys, Save, then Test connection. It uploads, checks and plays back a tiny test file, so a pass means recordings will really be saved."],
   meta: ["In your Meta app add Webhooks > Page > leadgen and use the webhook URL and verify token below.", "Paste the app secret and a page access token with leads_retrieval."],
 };
 

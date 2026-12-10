@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../presence.dart';
+import '../upload_banner.dart';
 import '../upload_queue.dart';
 import 'alerts_screen.dart';
 import 'login_screen.dart';
@@ -29,7 +30,7 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     Presence.instance.addListener(_rebuild);
     Presence.instance.start();
-    UploadQueue.flush();
+    UploadQueue.start(); // keeps retrying any recording that is still on the phone
     _alerts();
     _poll = Timer.periodic(const Duration(seconds: 20), (_) => _alerts());
   }
@@ -99,6 +100,7 @@ class _HomeScreenState extends State<HomeScreen> {
             }),
             actions: const [SizedBox.shrink()],
           ),
+        const UploadBanner(),
         Expanded(child: tabs[_tab].page),
       ]),
       bottomNavigationBar: NavigationBar(

@@ -55,7 +55,7 @@ export default function Dashboard({ user }: { user: User }) {
         <Link to="/followups" className={`card kpi ${k.overdue_followups ? "warn" : ""}`}><div className="label"><span className="ico"><BellRing size={16} /></span>Overdue follow-ups</div><div className="val mono"><Num v={k.overdue_followups} /></div><div className="sub">{k.due_today} more due later today</div></Link>
         <Link to="/leads?status=won" className="card kpi ok"><div className="label"><span className="ico"><Trophy size={16} /></span>Conversion rate</div><div className="val mono"><Num v={k.conversion} dec={1} suffix="%" /></div><div className="sub">{k.won} won of {k.total} leads</div></Link>
         {mgr && k.unassigned > 0
-          ? <Link to="/leads" className="card kpi warn"><div className="label"><span className="ico"><UserX size={16} /></span>Unassigned leads</div><div className="val mono"><Num v={k.unassigned} /></div><div className="sub">Assign these to an agent</div></Link>
+          ? <Link to="/leads?assigned_to=none" className="card kpi warn"><div className="label"><span className="ico"><UserX size={16} /></span>Unassigned leads</div><div className="val mono"><Num v={k.unassigned} /></div><div className="sub">Assign these to an agent</div></Link>
           : <div className="card kpi violet"><div className="label"><span className="ico"><PhoneCall size={16} /></span>Calls logged today</div><div className="val mono"><Num v={k.calls_today} /></div><div className="sub">across {mgr ? "the team" : "your leads"}</div></div>}
       </div>
 

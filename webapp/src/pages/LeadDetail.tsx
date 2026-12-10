@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { Hand, Lock, MessageCircle, Users } from "lucide-react";
 import Chat from "../Chat";
 import { DealModal, inr } from "../components";
-import { ArrowLeft, BellPlus, Calendar, Check, CheckCheck, Mail, MapPin, MessageSquareText, Mic, Pause, Phone, PhoneCall, Play, Wallet, Home, ArrowRightLeft, UserCog, Clock } from "lucide-react";
+import { ArrowLeft, BellPlus, Calendar, Check, CheckCheck, Mail, MapPin, MessageSquareText, Mic, Pause, Phone, PhoneCall, Play, Smartphone, Wallet, Home, ArrowRightLeft, UserCog, Clock } from "lucide-react";
 import { api, can, STATUSES, User } from "../api";
 import { Avatar, Empty, SkelRows, SourceTag, StatusBadge, Skel, fmtDateTime, fmtDuration, isOverdue, timeAgo, useFetch, useToast } from "../ui";
 
@@ -40,7 +40,6 @@ export default function LeadDetail({ user }: { user: User }) {
   const isManager = can(user, "leads.view_all");
   const canAssign = can(user, "leads.assign");
   const canClaim = can(user, "leads.claim");
-  const canCall = can(user, "calls.office_line");
   const { id } = useParams();
   const toast = useToast();
   const lead = useFetch(() => api<Lead>(`/leads/${id}/`), [id]);
@@ -90,9 +89,6 @@ export default function LeadDetail({ user }: { user: User }) {
     try { await api(`/leads/${id}/followup/`, { method: "POST", body: { due_at: d.toISOString(), note } }); toast(`Follow-up set for ${fmtDateTime(d.toISOString())}`); setCustom(""); refresh(); setTab("followups"); }
     catch (x: any) { toast(x.message, "err"); }
   }
-  async function callOffice() {
-    try { const d = await api<{ detail: string }>(`/leads/${id}/call/`, { method: "POST" }); toast(d.detail); } catch (x: any) { toast(x.message, "err"); }
-  }
   async function assign(agent: number) {
     try { await api(`/leads/${id}/assign/`, { method: "POST", body: { agent } }); toast("Lead reassigned"); refresh(); } catch (x: any) { toast(x.message, "err"); }
   }
@@ -113,10 +109,7 @@ export default function LeadDetail({ user }: { user: User }) {
             {unclaimed && canClaim ? (
               <button className="btn" style={{ width: "100%", marginTop: 16 }} onClick={claim}><Hand size={16} /> Claim this lead</button>
             ) : canWork && (
-              <div className="row" style={{ marginTop: 16, gap: 8 }}>
-                {l.phone_visible && <a className="btn grow" href={`tel:${l.phone}`}><Phone size={16} /> Call</a>}
-                {canCall && <button className="btn secondary grow" onClick={callOffice} title="Rings your phone, then connects the customer. Recorded."><PhoneCall size={16} /> Office line</button>}
-              </div>
+              <p className="muted small row" style={{ margin: "16px 0 0", gap: 6, alignItems: "flex-start" }}><Smartphone size={14} style={{ flex: "none", marginTop: 2 }} /> Calls are placed from the Android app. Come back here to log what the customer said.</p>
             )}
             {!l.phone_visible && <p className="muted small" style={{ margin: "10px 0 0" }}><Lock size={12} style={{ verticalAlign: -1 }} /> Number is hidden for your protection. Calls and WhatsApp go through the company lines.</p>}
             <hr style={{ border: 0, borderTop: "1px solid var(--border)", margin: "18px 0" }} />

@@ -12,7 +12,7 @@ void main() async {
   final signedIn = await Api.instance.restore();
   Api.instance.onSignedOut = () => navKey.currentState?.pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const LoginScreen()), (_) => false);
-  if (signedIn) UploadQueue.flush(); // retry anything left from an earlier dropped connection
+  if (signedIn) UploadQueue.start(); // retry anything left from an earlier dropped connection, and keep retrying
   runApp(MaterialApp(
     navigatorKey: navKey,
     title: 'CS Leads',

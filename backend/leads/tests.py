@@ -7,7 +7,7 @@ from django.test import override_settings
 from rest_framework.test import APITestCase
 
 from accounts.models import User
-from leads.models import Lead, LeadSource, normalize_phone
+from leads.models import Activity, Lead, LeadSource, normalize_phone
 from recordings.models import Recording
 
 
@@ -108,6 +108,72 @@ class AccessTests(APITestCase):
         self.assertTrue(AuditLog.objects.filter(action="auth.login_failed").exists())
 
 
+class BulkAssignTests(APITestCase):
+    """Manager 'Reassign' on the All leads page: many leads at once, or everything matching the filters."""
+
+    def setUp(self):
+        self.a1, self.a2, self.a3 = mk("a1@x.com"), mk("a2@x.com"), mk("a3@x.com")
+        self.mgr = mk("m@x.com", "manager")
+        self.leads = [Lead.objects.create(phone=f"+91900000010{i}", assigned_to=self.a1, status="contacted" if i < 3 else "new") for i in range(5)]
+        self.other = Lead.objects.create(phone="+919000000200", assigned_to=self.a2)
+        self.pool = Lead.objects.create(phone="+919000000300")
+        from django.utils import timezone
+        from leads.models import FollowUp
+        self.fu = FollowUp.objects.create(lead=self.leads[0], agent=self.a1, due_at=timezone.now())
+
+    def post(self, body, qs=""):
+        return self.client.post(f"/api/leads/bulk-assign/{qs}", body, format="json")
+
+    def test_agents_cannot_bulk_assign(self):
+        self.client.force_authenticate(self.a1)
+        self.assertEqual(self.post({"agent": self.a2.id, "ids": [self.leads[0].id]}).status_code, 403)
+
+    def test_by_ids_moves_leads_followups_and_logs(self):
+        from automation.models import Notification
+        from core.models import AuditLog
+        self.client.force_authenticate(self.mgr)
+        ids = [l.id for l in self.leads[:3]] + [self.other.id]  # other is already with a2 -> skipped
+        r = self.post({"agent": self.a2.id, "ids": ids})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual((r.json()["updated"], r.json()["skipped"]), (3, 1))
+        self.assertEqual(Lead.objects.filter(assigned_to=self.a2).count(), 4)
+        self.assertEqual(Lead.objects.filter(assigned_to=self.a1).count(), 2)
+        self.fu.refresh_from_db()
+        self.assertEqual(self.fu.agent_id, self.a2.id)
+        act = Activity.objects.filter(lead=self.leads[0], kind="assign").latest("id")
+        self.assertIn("a1", act.body)
+        self.assertIn("a2", act.body)
+        self.assertEqual(act.user_id, self.mgr.id)
+        self.assertTrue(Notification.objects.filter(user=self.a2, title__startswith="3 leads assigned").exists())
+        self.assertTrue(Notification.objects.filter(user=self.a1, title__startswith="3 of your leads").exists())
+        self.assertTrue(AuditLog.objects.filter(action="lead.bulk_assigned").exists())
+
+    def test_all_matching_uses_the_list_filters_across_pages(self):
+        self.client.force_authenticate(self.mgr)
+        r = self.post({"agent": self.a3.id, "all_matching": True}, f"?assigned_to={self.a1.id}&status=contacted")
+        self.assertEqual(r.json()["updated"], 3)
+        self.assertEqual(sorted(Lead.objects.filter(assigned_to=self.a3).values_list("id", flat=True)), sorted(l.id for l in self.leads[:3]))
+        self.assertEqual(Lead.objects.filter(assigned_to=self.a1).count(), 2)  # the two 'new' ones were not matched
+
+    def test_return_to_pool(self):
+        self.client.force_authenticate(self.mgr)
+        r = self.post({"agent": None, "ids": [self.leads[0].id, self.pool.id]})
+        self.assertEqual((r.json()["updated"], r.json()["skipped"]), (1, 1))  # the pool lead is already unassigned
+        self.leads[0].refresh_from_db()
+        self.assertIsNone(self.leads[0].assigned_to_id)
+        self.assertIsNone(self.leads[0].assigned_at)
+
+    def test_validation(self):
+        self.client.force_authenticate(self.mgr)
+        self.assertEqual(self.post({"agent": self.mgr.id, "ids": [self.leads[0].id]}).status_code, 400)  # not an agent
+        self.assertEqual(self.post({"agent": 99999, "ids": [self.leads[0].id]}).status_code, 400)
+        self.assertEqual(self.post({"agent": self.a2.id, "ids": []}).status_code, 400)
+        self.assertEqual(self.post({"agent": self.a2.id, "ids": ["x"]}).status_code, 400)
+        with mock.patch("leads.views.BULK_ASSIGN_MAX", 2):
+            self.assertEqual(self.post({"agent": self.a3.id, "all_matching": True}, f"?assigned_to={self.a1.id}").status_code, 400)
+        self.assertEqual(Lead.objects.filter(assigned_to=self.a3).count(), 0)
+
+
 @override_settings(S3_BUCKET="b", RECORDING_MAX_BYTES=1000)
 class RecordingTests(APITestCase):
     def setUp(self):
@@ -159,7 +225,7 @@ class TelephonyTests(APITestCase):
         self.client.force_authenticate(self.a1)
         with mock.patch("recordings.telephony.requests.post") as p:
             p.return_value.json.return_value = {"Call": {"Sid": "CA1"}}
-            self.assertEqual(self.client.post(f"/api/leads/{self.lead.id}/call/").status_code, 202)
+            self.assertEqual(self.client.post(f"/api/leads/{self.lead.id}/call/", headers={"X-Client": "app"}).status_code, 202)
         self.client.force_authenticate(None)
         self.assertEqual(self.client.post("/webhooks/telephony/?secret=bad", {"CallSid": "CA1"}).status_code, 403)
         with mock.patch("recordings.telephony.fetch_recording", return_value=b"mp3data"), \

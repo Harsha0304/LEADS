@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { ChevronLeft, ChevronRight, Mic, Pause, Play, ShieldCheck } from "lucide-react";
-import { api } from "../api";
+import { ChevronLeft, ChevronRight, CloudOff, Mic, Pause, Play, ShieldCheck } from "lucide-react";
+import { api, can, User } from "../api";
 import { Avatar, Empty, SkelRows, fmtDateTime, fmtDuration, useFetch, useToast } from "../ui";
 
 type Rec = { id: string; lead: number; lead_name: string; lead_phone: string; agent_name: string; started_at: string; duration_seconds: number; consent_announced: boolean; source: string; size_bytes: number };
@@ -26,13 +26,23 @@ function Item({ r }: { r: Rec }) {
   );
 }
 
-export default function Recordings() {
+export default function Recordings({ user }: { user: User }) {
   const [page, setPage] = useState(1);
   const { data, loading } = useFetch(() => api<{ results: Rec[]; count: number }>(`/recordings/?page=${page}&page_size=${SIZE}`), [page]);
+  const health = useFetch(() => api<{ storage_ready: boolean }>("/recordings/health/").catch(() => ({ storage_ready: true })), []);
   const count = data?.count ?? 0;
   return (
     <>
       <div className="page-head"><div><h1>Call library</h1><p>Every recorded call, kept as evidence. Playing a recording is logged.</p></div><span className="tag row"><ShieldCheck size={14} /> Encrypted · access-logged</span></div>
+      {health.data && !health.data.storage_ready && (
+        <div className="card card-pad" role="alert" style={{ marginBottom: 14, borderColor: "var(--warn)", display: "flex", gap: 12, alignItems: "flex-start" }}>
+          <CloudOff size={20} style={{ color: "var(--warn)", flex: "none", marginTop: 2 }} />
+          <div>
+            <b>Recording storage is not connected</b>
+            <p className="t2" style={{ margin: "4px 0 0" }}>Calls recorded on phones cannot be saved yet. Each phone keeps its recordings and uploads them by itself once Amazon S3 is connected{can(user, "integrations.manage") ? <> under <Link to="/integrations">Integrations</Link>.</> : ". Ask an admin to connect it."}</p>
+          </div>
+        </div>
+      )}
       <div className="card">
         {loading ? <SkelRows /> : !data?.results.length ? <Empty icon={<Mic size={24} />} title="No recordings yet" hint="Recordings from the Android app and office-line calls appear here." /> : (
           <>

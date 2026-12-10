@@ -1,11 +1,56 @@
 """All S3 access lives here. Bucket is private; clients only ever get short-lived presigned URLs."""
 import boto3
 from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError, ConnectTimeoutError, EndpointConnectionError, NoCredentialsError, ParamValidationError, ReadTimeoutError
 from django.conf import settings
 from core.dynamic import conf
 
 _client = None
 _sig = None
+
+NOT_CONNECTED = ("Call recording storage is not connected yet. An admin must connect Amazon S3 under Integrations. "
+                 "Recordings stay safe on the phone and upload by themselves once it is connected.")
+
+_WRONG_REGION = "The bucket is in a different region. Correct the Region field."
+_NO_ACCESS = ("The keys are valid but are not allowed to do this. The IAM user needs s3:PutObject and s3:GetObject on "
+              "recordings/* and s3:ListBucket on the bucket.")
+_NOT_FOUND = "Not found in storage. Check the bucket name and region."
+_REASONS = {
+    "InvalidAccessKeyId": "The access key ID is not valid.",
+    "SignatureDoesNotMatch": "The secret access key is wrong.",
+    "AccessDenied": _NO_ACCESS, "403": _NO_ACCESS,
+    "NoSuchBucket": "Bucket not found. Check the bucket name and region.",
+    "404": _NOT_FOUND, "NotFound": _NOT_FOUND, "NoSuchKey": _NOT_FOUND,
+    "PermanentRedirect": _WRONG_REGION, "301": _WRONG_REGION, "AuthorizationHeaderMalformed": _WRONG_REGION,
+    "IllegalLocationConstraintException": _WRONG_REGION,
+    "ExpiredToken": "These AWS keys have expired. Create new ones.",
+    "RequestTimeTooSkewed": "The server clock is out of step with AWS.",
+    "SlowDown": "AWS is busy right now. Try again in a minute.", "ServiceUnavailable": "AWS is busy right now. Try again in a minute.",
+    "NotImplemented": "This storage does not support server-side encryption. Use Amazon S3, or a storage that does.",
+}
+
+
+def configured() -> bool:
+    """True once an admin has connected a bucket (Integrations > Amazon S3)."""
+    return bool(conf.S3_BUCKET)
+
+
+def reason(code: str) -> str:
+    """What an S3 error code means for the admin."""
+    return _REASONS.get(code) or f"Storage said: {code or 'an unknown error'}."
+
+
+def explain(e: Exception) -> str:
+    """Plain-language reason for a storage failure. Never contains keys or signed URLs."""
+    if isinstance(e, ClientError):
+        return reason(str(e.response.get("Error", {}).get("Code", "")))
+    if isinstance(e, NoCredentialsError):
+        return "No AWS keys are saved. Add the access key ID and the secret access key."
+    if isinstance(e, (EndpointConnectionError, ConnectTimeoutError, ReadTimeoutError)):
+        return "The server could not reach storage. Check the region, the custom endpoint and the server's internet access."
+    if isinstance(e, ParamValidationError):
+        return "The bucket name is not valid."
+    return "Storage could not be reached."
 
 
 def s3():
@@ -15,7 +60,8 @@ def s3():
     if _client is None or sig != _sig:
         kw = {"aws_access_key_id": conf.AWS_ACCESS_KEY_ID, "aws_secret_access_key": conf.AWS_SECRET_ACCESS_KEY} if conf.AWS_ACCESS_KEY_ID and conf.AWS_SECRET_ACCESS_KEY else {}
         _client = boto3.client("s3", region_name=conf.AWS_REGION or "ap-south-1", endpoint_url=conf.S3_ENDPOINT_URL or None,
-                               config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}), **kw)
+                               config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"},
+                                             connect_timeout=8, read_timeout=30, retries={"max_attempts": 2}), **kw)
         _sig = sig
     return _client
 
