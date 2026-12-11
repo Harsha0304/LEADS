@@ -20,6 +20,8 @@ urlpatterns = [
     path("api/", include("automation.urls")),
     path("api/", include("reports.urls")),
     path("api/", include("attendance.urls")),
+    path("api/", include("projects.urls")),
+    path("api/public/", include("leads.public_urls")),
     path("api/admin/integrations/", core_integrations.integrations),
     path("api/admin/integrations/test/", core_integrations.test_connection),
     path("webhooks/", include("leads.webhook_urls")),

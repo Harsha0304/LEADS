@@ -1,21 +1,20 @@
 import { FormEvent, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Hand, Lock, MessageCircle, Users } from "lucide-react";
+import { Building2, ExternalLink, FileText, Hand, Lock, MessageCircle, Share2, Users } from "lucide-react";
 import Chat from "../Chat";
 import { DealModal, inr } from "../components";
 import { ArrowLeft, BellPlus, Calendar, Check, CheckCheck, Mail, MapPin, MessageSquareText, Mic, Pause, Phone, PhoneCall, Play, Smartphone, Wallet, Home, ArrowRightLeft, UserCog, Clock } from "lucide-react";
 import { api, can, STATUSES, User } from "../api";
+import { FollowUpDoneModal, FU_KINDS, Project, Share, ShareModal, WhatsAppComposer, inHours, shareUrl, toLocalInput } from "../Sales";
 import { Avatar, Empty, SkelRows, SourceTag, StatusBadge, Skel, fmtDateTime, fmtDuration, isOverdue, timeAgo, useFetch, useToast } from "../ui";
 
-type Lead = { phone_visible: boolean; mine: boolean; deal_value: string | null; wa_unread: number; window_open: boolean; first_contact_at: string | null; id: number; name: string; phone: string; email: string; city: string; budget: string; interest: string; message: string; status: string; source_name: string | null; campaign: string; assigned_to: number | null; assigned_to_name: string | null; created_at: string };
+type Lead = { phone_visible: boolean; mine: boolean; deal_value: string | null; wa_unread: number; window_open: boolean; first_contact_at: string | null; id: number; name: string; phone: string; email: string; city: string; budget: string; interest: string; message: string; status: string; source_name: string | null; campaign: string; assigned_to: number | null; assigned_to_name: string | null; created_at: string; project: number | null; project_name: string | null };
 type Act = { id: number; kind: string; body: string; status_after: string; user_name: string | null; created_at: string };
 type Rec = { id: string; agent_name: string; started_at: string; duration_seconds: number; consent_announced: boolean; source: string };
-type FU = { id: number; due_at: string; note: string; done: boolean };
+type FU = { id: number; due_at: string; note: string; done: boolean; kind: string };
 const STEPS = ["new", "contacted", "interested", "site_visit", "negotiation", "won"];
 const OUTCOMES = ["No answer", "Call back later", "Asked for price list", "Interested – sending details", "Site visit booked", "Not interested"];
 
-function inHours(h: number, hour?: number) { const d = new Date(Date.now() + h * 3600e3); if (hour !== undefined) d.setHours(hour, 0, 0, 0); return d; }
-const toLocalInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
 function RecordingRow({ r }: { r: Rec }) {
   const toast = useToast();
@@ -48,7 +47,13 @@ export default function LeadDetail({ user }: { user: User }) {
   const fus = useFetch(() => api<FU[]>(`/followups/?lead=${id}&done=false`), [id]);
   const agents = useFetch(() => (canAssign ? api<{ id: number; name: string }[]>("/auth/agents/") : Promise.resolve([])), [canAssign]);
   const handlers = useFetch(() => api<{ handlers: { id: number; name: string; actions: number; calls: number; whatsapp: number }[]; ownership: { text: string; at: string; by: string }[] }>(`/leads/${id}/handlers/`).catch(() => ({ handlers: [], ownership: [] })), [id]);
-  const [tab, setTab] = useState<"timeline" | "whatsapp" | "recordings" | "followups">("timeline");
+  const shares = useFetch(() => api<Share[]>(`/leads/${id}/shares/`).catch(() => [] as Share[]), [id]);
+  const projects = useFetch(() => api<Project[]>("/projects/").catch(() => [] as Project[]), []);
+  const [tab, setTab] = useState<"timeline" | "whatsapp" | "recordings" | "followups" | "shared">("timeline");
+  const [fuKind, setFuKind] = useState("call");
+  const [closing, setClosing] = useState<FU | null>(null);
+  const [waOpen, setWaOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const [deal, setDeal] = useState<null | ((v: string) => void)>(null);
   const [note, setNote] = useState("");
   const [status, setStatus] = useState("");
@@ -59,7 +64,15 @@ export default function LeadDetail({ user }: { user: User }) {
   if (lead.error) return <Empty title="Lead not found" hint="It may have been reassigned, or you don't have access." action={<Link className="btn" to="/leads">Back to leads</Link>} />;
   if (!l) return <div className="detail-grid"><div className="card card-pad"><Skel h={120} /></div><div className="card"><SkelRows /></div></div>;
 
-  const refresh = () => { lead.reload(); acts.reload(); fus.reload(); handlers.reload(); };
+  const refresh = () => { lead.reload(); acts.reload(); fus.reload(); handlers.reload(); shares.reload(); };
+  const canWa = can(user, "whatsapp.personal");
+  const canShare = can(user, "documents.share");
+  async function setProject(pid: string) {
+    try { await api(`/leads/${id}/`, { method: "PATCH", body: { project: pid ? Number(pid) : null } }); toast("Project updated"); lead.reload(); } catch (x: any) { toast(x.message, "err"); }
+  }
+  async function toggleShare(sh: Share) {
+    try { await api(`/shares/${sh.id}/`, { method: "PATCH", body: { is_active: !sh.is_active } }); toast(sh.is_active ? "Link switched off" : "Link switched on"); shares.reload(); } catch (x: any) { toast(x.message, "err"); }
+  }
   const unclaimed = !l.assigned_to;
   const canWork = isManager || l.mine;
 
@@ -86,7 +99,7 @@ export default function LeadDetail({ user }: { user: User }) {
     if (status === "won") setDeal(() => (v: string) => { setDeal(null); send(v || undefined); }); else send();
   }
   async function schedule(d: Date) {
-    try { await api(`/leads/${id}/followup/`, { method: "POST", body: { due_at: d.toISOString(), note } }); toast(`Follow-up set for ${fmtDateTime(d.toISOString())}`); setCustom(""); refresh(); setTab("followups"); }
+    try { await api(`/leads/${id}/followup/`, { method: "POST", body: { due_at: d.toISOString(), note, kind: fuKind } }); toast(`Follow-up set for ${fmtDateTime(d.toISOString())}`); setCustom(""); refresh(); setTab("followups"); }
     catch (x: any) { toast(x.message, "err"); }
   }
   async function assign(agent: number) {
@@ -94,7 +107,7 @@ export default function LeadDetail({ user }: { user: User }) {
   }
 
   const curIdx = STEPS.indexOf(l.status);
-  const dot = (k: string) => (k === "call" ? <PhoneCall size={12} /> : k === "status" ? <ArrowRightLeft size={12} /> : k === "assign" ? <UserCog size={12} /> : <MessageSquareText size={12} />);
+  const dot = (k: string) => (k === "call" ? <PhoneCall size={12} /> : k === "status" ? <ArrowRightLeft size={12} /> : k === "assign" ? <UserCog size={12} /> : k === "whatsapp" ? <MessageCircle size={12} /> : <MessageSquareText size={12} />);
 
   return (
     <>
@@ -111,12 +124,21 @@ export default function LeadDetail({ user }: { user: User }) {
             ) : canWork && (
               <p className="muted small row" style={{ margin: "16px 0 0", gap: 6, alignItems: "flex-start" }}><Smartphone size={14} style={{ flex: "none", marginTop: 2 }} /> Calls are placed from the Android app. Come back here to log what the customer said.</p>
             )}
-            {!l.phone_visible && <p className="muted small" style={{ margin: "10px 0 0" }}><Lock size={12} style={{ verticalAlign: -1 }} /> Number is hidden for your protection. Calls and WhatsApp go through the company lines.</p>}
+            {canWork && !unclaimed && (canWa || canShare) && (
+              <div className="row wrap" style={{ marginTop: 12 }}>
+                {canWa && <button className="btn wa-btn" onClick={() => setWaOpen(true)}><MessageCircle size={16} /> WhatsApp</button>}
+                {canShare && <button className="btn secondary" onClick={() => setShareOpen(true)}><Share2 size={16} /> Share brochure</button>}
+              </div>
+            )}
+            {!l.phone_visible && <p className="muted small" style={{ margin: "10px 0 0" }}><Lock size={12} style={{ verticalAlign: -1 }} /> Number is hidden here. {canWa ? "WhatsApp opens on your own phone with the chat ready." : "Calls and WhatsApp go through the company lines."}</p>}
             <hr style={{ border: 0, borderTop: "1px solid var(--border)", margin: "18px 0" }} />
             <dl className="kv" style={{ margin: 0 }}>
               <dt><Phone size={13} /> Phone</dt><dd className="mono">{l.phone}</dd>
               {l.email && <><dt><Mail size={13} /> Email</dt><dd>{l.email}</dd></>}
               {l.city && <><dt><MapPin size={13} /> City</dt><dd>{l.city}</dd></>}
+              <dt><Building2 size={13} /> Project</dt><dd>{canWork ? (
+                <select value={l.project ?? ""} onChange={(e) => setProject(e.target.value)} aria-label="Project" style={{ padding: "3px 6px" }}><option value="">Not decided</option>{(projects.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+              ) : (l.project_name ?? "—")}</dd>
               {l.interest && <><dt><Home size={13} /> Interest</dt><dd>{l.interest}</dd></>}
               {l.budget && <><dt><Wallet size={13} /> Budget</dt><dd>{l.budget}</dd></>}
               <dt>Source</dt><dd><SourceTag name={l.source_name} />{l.campaign && <div className="muted small">{l.campaign}</div>}</dd>
@@ -171,7 +193,8 @@ export default function LeadDetail({ user }: { user: User }) {
               </div>
             </form>
             <div className="composer" style={{ borderBottom: 0 }}>
-              <div className="row between"><h3><BellPlus size={15} style={{ verticalAlign: -2 }} /> Schedule follow-up</h3></div>
+              <div className="row between"><h3><BellPlus size={15} style={{ verticalAlign: -2 }} /> Schedule follow-up</h3>
+                <select value={fuKind} onChange={(e) => setFuKind(e.target.value)} aria-label="Follow-up type">{Object.entries(FU_KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
               <div className="chips">
                 <button className="chip" onClick={() => schedule(inHours(3))}>In 3 hours</button>
                 <button className="chip" onClick={() => schedule(inHours(24, 10))}>Tomorrow 10 AM</button>
@@ -190,6 +213,7 @@ export default function LeadDetail({ user }: { user: User }) {
               {canWork && <button className={tab === "whatsapp" ? "on" : ""} onClick={() => setTab("whatsapp")}><MessageCircle size={14} /> WhatsApp{l.wa_unread > 0 && <span className="n" style={{ background: "var(--brand)", color: "#fff" }}>{l.wa_unread}</span>}</button>}
               <button className={tab === "recordings" ? "on" : ""} onClick={() => setTab("recordings")}><Mic size={14} /> Recordings <span className="n">{recs.data?.results.length ?? 0}</span></button>
               <button className={tab === "followups" ? "on" : ""} onClick={() => setTab("followups")}><Clock size={14} /> Follow-ups <span className="n">{fus.data?.length ?? 0}</span></button>
+              <button className={tab === "shared" ? "on" : ""} onClick={() => setTab("shared")}><FileText size={14} /> Shared <span className="n">{shares.data?.length ?? 0}</span></button>
             </div>
             {tab === "timeline" && (
               <div className="card-pad">
@@ -210,14 +234,26 @@ export default function LeadDetail({ user }: { user: User }) {
             {tab === "recordings" && (recs.data?.results.length ? recs.data.results.map((r) => <RecordingRow key={r.id} r={r} />) : <Empty icon={<Mic size={24} />} title="No recordings yet" hint="Calls placed through the app or office line appear here." />)}
             {tab === "followups" && (fus.data?.length ? fus.data.map((f) => (
               <div key={f.id} className={`fu-row ${isOverdue(f.due_at) ? "late" : ""}`}>
-                <div className="grow"><b>{fmtDateTime(f.due_at)}</b>{isOverdue(f.due_at) && <span className="late-flag"> · overdue</span>}<div className="t2 small">{f.note || "Follow-up call"}</div></div>
-                <button className="btn secondary sm" onClick={() => api(`/followups/${f.id}/`, { method: "PATCH", body: { done: true } }).then(() => { toast("Marked done"); refresh(); })}><CheckCheck size={14} /> Done</button>
+                <div className="grow"><b>{fmtDateTime(f.due_at)}</b> <span className="tag">{FU_KINDS[f.kind] ?? f.kind}</span>{isOverdue(f.due_at) && <span className="late-flag"> · overdue</span>}<div className="t2 small">{f.note || FU_KINDS[f.kind] || "Follow-up"}</div></div>
+                {canWork && <button className="btn secondary sm" onClick={() => setClosing(f)}><CheckCheck size={14} /> Done</button>}
               </div>
             )) : <Empty icon={<Clock size={24} />} title="No pending follow-ups" hint="Schedule one so this lead doesn't go cold." />)}
+            {tab === "shared" && ((shares.data?.length ?? 0) === 0 ? <Empty icon={<FileText size={24} />} title="Nothing shared yet" hint={canShare ? "Use Share brochure to send a tracked link." : undefined} /> : shares.data!.map((sh) => (
+              <div key={sh.id} className="fu-row" style={{ opacity: sh.is_active ? 1 : 0.55 }}>
+                <FileText size={18} />
+                <div className="grow"><b>{sh.title}</b> <span className="muted small">· {sh.project}</span>
+                  <div className="t2 small">Sent {timeAgo(sh.created_at)}{sh.shared_by ? ` by ${sh.shared_by}` : ""} · {sh.opened_count ? <span style={{ color: "var(--ok)" }}>opened {sh.opened_count}× (last {timeAgo(sh.last_opened_at!)})</span> : "not opened yet"}</div></div>
+                <button className="btn ghost sm" title="Copy link" aria-label="Copy link" onClick={() => navigator.clipboard.writeText(shareUrl(sh.path)).then(() => toast("Link copied"))}><ExternalLink size={14} /></button>
+                {canWork && <button className="btn ghost sm" onClick={() => toggleShare(sh)}>{sh.is_active ? "Switch off" : "Switch on"}</button>}
+              </div>
+            )))}
           </div>
         </div>
       </div>
       {deal && <DealModal onConfirm={deal} onClose={() => setDeal(null)} />}
+      {closing && <FollowUpDoneModal fu={{ ...closing, lead_name: l.name }} onClose={() => setClosing(null)} onDone={refresh} />}
+      {waOpen && <WhatsAppComposer lead={l} user={user} onClose={() => setWaOpen(false)} onSent={refresh} />}
+      {shareOpen && <ShareModal lead={l} user={user} onClose={() => setShareOpen(false)} onDone={refresh} />}
     </>
   );
 }

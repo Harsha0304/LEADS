@@ -8,6 +8,7 @@ import '../config.dart';
 import '../presence.dart';
 import '../upload_queue.dart';
 import 'lead_screen.dart';
+import 'sales.dart';
 
 final _fmt = DateFormat('d MMM, h:mm a');
 String _title(Map l) => (l['name'] ?? '') == '' ? '${l['phone']}' : '${l['name']}';
@@ -190,8 +191,16 @@ class _LeadsState extends _Loading<LeadsTab> {
     rows = d['results'];
   }
 
+  Future<void> _add() async {
+    final id = await Navigator.of(context).push<int>(MaterialPageRoute(builder: (_) => const AddLeadScreen()));
+    reload();
+    if (id != null && mounted) _openLead(context, id, reload);
+  }
+
   @override
-  Widget build(BuildContext context) => Column(children: [
+  Widget build(BuildContext context) => Scaffold(
+      floatingActionButton: FloatingActionButton.extended(onPressed: _add, icon: const Icon(Icons.person_add), label: const Text('Add lead')),
+      body: Column(children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
           child: TextField(
@@ -208,9 +217,9 @@ class _LeadsState extends _Loading<LeadsTab> {
                 trailing: l['next_followup_at'] == null ? null : Text(_fmt.format(DateTime.parse(l['next_followup_at']).toLocal()), style: const TextStyle(fontSize: 11)),
                 onTap: () => _openLead(context, l['id'], reload),
               ),
-          ], empty: 'No leads yet. Claim some from the New tab.'),
+          ], empty: 'No leads yet. Claim some from the New tab, or add one.'),
         ),
-      ]);
+      ]));
 }
 
 // ───────────── Follow-ups ─────────────
@@ -226,12 +235,23 @@ class _FollowUpsState extends _Loading<FollowUpsTab> {
   @override
   Future<void> fetch() async => rows = await Api.instance.get('/followups/', query: {'when': 'today'});
 
+  Future<void> _move(Map f) async {
+    final d = await pickDateTime(context);
+    if (d == null) return;
+    try { await Api.instance.patch('/followups/${f['id']}/', {'due_at': d.toUtc().toIso8601String()}); } catch (e) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e'))); }
+    reload();
+  }
+
   @override
   Widget build(BuildContext context) => list([
         for (final f in rows)
           ListTile(
             title: Text('${f['lead_name'] ?? ''}'.isEmpty ? '${f['lead_phone']}' : '${f['lead_name']}'),
-            subtitle: Text('${_fmt.format(DateTime.parse(f['due_at']).toLocal())}  ${f['note']}'),
+            subtitle: Text('${fuKinds[f['kind']] ?? ''} · ${_fmt.format(DateTime.parse(f['due_at']).toLocal())}  ${f['note']}'),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              IconButton(tooltip: 'Reschedule', icon: const Icon(Icons.schedule), onPressed: () => _move(f)),
+              IconButton(tooltip: 'Done', icon: const Icon(Icons.check_circle_outline), onPressed: () async { if (await closeFollowUp(context, f)) reload(); }),
+            ]),
             tileColor: DateTime.parse(f['due_at']).isBefore(DateTime.now().toUtc()) ? Colors.orange.withValues(alpha: .12) : null,
             onTap: () => _openLead(context, f['lead'], reload),
           ),

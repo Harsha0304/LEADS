@@ -92,7 +92,8 @@ def meta_webhook(request):
                 continue
             lead_id = str(change["value"].get("leadgen_id", ""))
             try:
-                r = requests.get(f"{GRAPH}/{lead_id}", params={"access_token": conf.META_PAGE_ACCESS_TOKEN}, timeout=10)
+                r = requests.get(f"{GRAPH}/{lead_id}", params={"access_token": conf.META_PAGE_ACCESS_TOKEN,
+                                                         "fields": "field_data,campaign_name,ad_name,adset_name,form_id,created_time"}, timeout=10)
                 r.raise_for_status()
                 data = r.json()
                 f = _fields(data.get("field_data"))
@@ -128,7 +129,8 @@ def google_webhook(request):
             source=_source("google", "Google Ads"), external_id=f"google:{payload.get('lead_id')}" if payload.get("lead_id") else None,
             raw={k: v for k, v in payload.items() if k != "google_key"},
             name=_first(f, "full_name"), phone=_first(f, "phone_number"), email=f.get("email", ""),
-            city=_first(f, "city"), campaign=str(payload.get("campaign_id", "")),
+            city=_first(f, "city"), budget=_first(f, "budget"), interest=_first(f, "interest", "property_type", "project"),
+            campaign=str(payload.get("campaign_name") or payload.get("campaign_id") or ""),
         )
     except ValueError as e:
         return Response({"error": str(e)}, status=400)

@@ -11,6 +11,7 @@ import '../api.dart';
 import '../call_recorder.dart';
 import '../config.dart';
 import '../upload_queue.dart';
+import 'sales.dart';
 
 class LeadScreen extends StatefulWidget {
   const LeadScreen({super.key, required this.leadId});
@@ -22,6 +23,8 @@ class LeadScreen extends StatefulWidget {
 class _LeadScreenState extends State<LeadScreen> {
   Map? _lead;
   List _acts = [];
+  List _fus = [];
+  String _fuKind = 'call';
   final _recorder = CallRecorder();
   Timer? _ticker;
   final _note = TextEditingController();
@@ -44,7 +47,9 @@ class _LeadScreenState extends State<LeadScreen> {
   Future<void> _load() async {
     final l = await Api.instance.get('/leads/${widget.leadId}/');
     final a = await Api.instance.get('/leads/${widget.leadId}/activities/');
-    setState(() { _lead = l; _acts = a; _status = l['status']; });
+    final f = await Api.instance.get('/followups/', query: {'lead': widget.leadId, 'done': 'false'}).catchError((_) => []);
+    if (!mounted) return;
+    setState(() { _lead = l; _acts = a; _fus = [for (final x in f) if (x['done'] != true) x]; _status = l['status']; });
   }
 
   void _snack(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
@@ -127,13 +132,11 @@ class _LeadScreenState extends State<LeadScreen> {
   }
 
   Future<void> _scheduleFollowUp() async {
-    final d = await showDatePicker(context: context, firstDate: DateTime.now(), lastDate: DateTime.now().add(const Duration(days: 365)), initialDate: DateTime.now());
-    if (d == null || !mounted) return;
-    final t = await showTimePicker(context: context, initialTime: TimeOfDay.now());
-    if (t == null) return;
-    final due = DateTime(d.year, d.month, d.day, t.hour, t.minute).toUtc().toIso8601String();
+    final d = await pickDateTime(context);
+    if (d == null) return;
+    final due = d.toUtc().toIso8601String();
     try {
-      await Api.instance.post('/leads/${widget.leadId}/followup/', {'due_at': due, 'note': _note.text.trim()});
+      await Api.instance.post('/leads/${widget.leadId}/followup/', {'due_at': due, 'note': _note.text.trim(), 'kind': _fuKind});
       _snack('Follow-up scheduled');
       _load();
     } catch (e) {
@@ -169,6 +172,16 @@ class _LeadScreenState extends State<LeadScreen> {
             icon: const Icon(Icons.stop),
             label: Text('Recording ${e.inMinutes}:${(e.inSeconds % 60).toString().padLeft(2, '0')} · tap to stop & upload'),
           ),
+        if (Api.instance.can('whatsapp.personal') || Api.instance.can('documents.share')) ...[
+          const SizedBox(height: 8),
+          Row(children: [
+            if (Api.instance.can('whatsapp.personal'))
+              Expanded(child: FilledButton.icon(style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1F9D55)), onPressed: () async { await openWhatsApp(context, l); _load(); }, icon: const Icon(Icons.chat), label: const Text('WhatsApp'))),
+            if (Api.instance.can('whatsapp.personal') && Api.instance.can('documents.share')) const SizedBox(width: 8),
+            if (Api.instance.can('documents.share'))
+              Expanded(child: OutlinedButton.icon(onPressed: () async { await shareBrochure(context, l); _load(); }, icon: const Icon(Icons.share), label: const Text('Brochure'))),
+          ]),
+        ],
         const Divider(height: 32),
         DropdownButtonFormField<String>(
           initialValue: _status,
@@ -178,11 +191,25 @@ class _LeadScreenState extends State<LeadScreen> {
         ),
         TextField(controller: _note, maxLines: 3, decoration: const InputDecoration(labelText: 'What did the customer say?')),
         const SizedBox(height: 8),
+        Wrap(spacing: 6, children: [for (final k in fuKinds.entries) ChoiceChip(label: Text(k.value), selected: _fuKind == k.key, onSelected: (_) => setState(() => _fuKind = k.key))]),
+        const SizedBox(height: 8),
         Row(children: [
           Expanded(child: FilledButton(onPressed: _saveUpdate, child: const Text('Save update'))),
           const SizedBox(width: 8),
           Expanded(child: OutlinedButton.icon(onPressed: _scheduleFollowUp, icon: const Icon(Icons.alarm_add), label: const Text('Follow-up'))),
         ]),
+        if (_fus.isNotEmpty) ...[
+          const Divider(height: 32),
+          Text('Follow-ups', style: Theme.of(context).textTheme.titleMedium),
+          for (final f in _fus)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text('${fuKinds[f['kind']] ?? 'Follow-up'} · ${DateFormat('d MMM, h:mm a').format(DateTime.parse(f['due_at']).toLocal())}'),
+              subtitle: '${f['note']}'.isEmpty ? null : Text('${f['note']}'),
+              trailing: TextButton(onPressed: () async { if (await closeFollowUp(context, f)) _load(); }, child: const Text('Done')),
+            ),
+        ],
         const Divider(height: 32),
         Text('Timeline', style: Theme.of(context).textTheme.titleMedium),
         for (final a in _acts)

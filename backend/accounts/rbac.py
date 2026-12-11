@@ -10,12 +10,16 @@ PERMISSIONS = {
     "leads.view_all":      ("Leads", "See every lead (not only own)", "both"),
     "leads.assign":        ("Leads", "Assign / reassign leads", "web"),
     "leads.view_phone":    ("Leads", "See full customer phone numbers", "both"),
+    "leads.import":        ("Leads", "Import leads from a CSV (Facebook / Google / sheets)", "web"),
     "pipeline.board":      ("Leads", "Pipeline board (drag & drop)", "web"),
     "calls.office_line":   ("Calling", "Call through the office line (recorded)", "app"),
     "calls.sim_record":    ("Calling", "Record SIM calls from the app", "app"),
     "recordings.view_all": ("Calling", "Listen to every team recording", "web"),
     "whatsapp.send":       ("WhatsApp", "Send WhatsApp from the company number", "both"),
     "whatsapp.view_all":   ("WhatsApp", "See all WhatsApp conversations", "web"),
+    "whatsapp.personal":   ("WhatsApp", "Message customers from own WhatsApp (shows their number)", "both"),
+    "documents.share":     ("Projects", "Share brochures and project details with customers", "both"),
+    "projects.manage":     ("Projects", "Add projects and upload brochures / price lists", "web"),
     "leaderboard.view":    ("Performance", "View the leaderboard", "both"),
     "reports.view":        ("Performance", "Team reports and handling log", "web"),
     "reports.export":      ("Performance", "Export reports to CSV", "web"),
@@ -33,9 +37,10 @@ PERMISSIONS = {
 ROLES = ["admin", "manager", "agent"]
 ADMIN_ONLY = {"roles.manage", "integrations.manage"}  # can never be granted to other roles
 
-_AGENT = {"access.web", "access.app", "leads.claim", "pipeline.board", "calls.office_line", "calls.sim_record", "whatsapp.send", "leaderboard.view"}
+_AGENT = {"access.web", "access.app", "leads.claim", "pipeline.board", "calls.office_line", "calls.sim_record", "whatsapp.send", "whatsapp.personal",
+          "documents.share", "leaderboard.view"}
 _MANAGER = (_AGENT - {"leads.claim"}) | {"leads.view_all", "leads.assign", "leads.view_phone", "recordings.view_all", "whatsapp.view_all", "reports.view",
-                     "reports.export", "attendance.view", "settings.view"}
+                     "reports.export", "attendance.view", "settings.view", "leads.import", "projects.manage"}
 DEFAULTS = {"admin": set(PERMISSIONS), "manager": _MANAGER, "agent": _AGENT}
 
 _cache = {"at": 0.0, "map": {}}

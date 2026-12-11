@@ -21,6 +21,8 @@ class AutomationSettings(models.Model):
 
     sla_minutes = models.PositiveIntegerField(default=15, help_text="Agent must make first contact within this time")
     followup_reminders = models.BooleanField(default=True)
+    require_next_followup = models.BooleanField(default=False, help_text="Closing a follow-up on an open lead needs the next one")
+    last_cycle_at = models.DateTimeField(null=True, blank=True, help_text="When the time-based automations last ran")
     mask_phone_for_agents = models.BooleanField(default=True, help_text="Agents never see customer numbers; calls & WhatsApp go through the company lines")
 
     @classmethod

@@ -1,9 +1,10 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Check, Plus, Trash2 } from "lucide-react";
 import { api } from "../api";
-import { Empty, SkelRows, useFetch, useToast } from "../ui";
+import { Empty, SkelRows, fmtDateTime, timeAgo, useFetch, useToast } from "../ui";
 
-type Cfg = { assignment_mode: string; claim_timeout_minutes: number; welcome_enabled: boolean; welcome_template: number | null; nudge_enabled: boolean; nudge_after_days: number; nudge_template: number | null; sla_minutes: number; followup_reminders: boolean; mask_phone_for_agents: boolean };
+type Cfg = { assignment_mode: string; claim_timeout_minutes: number; welcome_enabled: boolean; welcome_template: number | null; nudge_enabled: boolean; nudge_after_days: number; nudge_template: number | null; sla_minutes: number; followup_reminders: boolean; mask_phone_for_agents: boolean; require_next_followup: boolean; last_cycle_at: string | null };
+type Quick = { id: number; title: string; body: string; is_active: boolean };
 type Inc = { per_won: string; per_site_visit: string; percent_of_deal: string; bonus_wins_threshold: number; bonus_amount: string };
 type Tpl = { id: number; name: string; label: string; body: string; variables: string[]; purpose: string; language: string; is_active: boolean };
 type Rule = { id: number; keyword: string; template: number; template_label: string; is_active: boolean };
@@ -21,6 +22,8 @@ export default function SettingsPage({ isAdmin }: { isAdmin: boolean }) {
   const inc = useFetch(() => api<Inc>("/automation/incentive/"), []);
   const tpls = useFetch(() => api<Tpl[]>("/whatsapp/templates/"), []);
   const rules = useFetch(() => api<Rule[]>("/automation/rules/"), []);
+  const quick = useFetch(() => api<Quick[]>("/whatsapp/quick-messages/"), []);
+  const [nq, setNq] = useState({ title: "", body: "" });
   const [c, setC] = useState<Cfg | null>(null);
   const [i, setI] = useState<Inc | null>(null);
   const [nr, setNr] = useState({ keyword: "", template: "" });
@@ -34,6 +37,7 @@ export default function SettingsPage({ isAdmin }: { isAdmin: boolean }) {
   const upd = (patch: Partial<Cfg>) => { setC({ ...c, ...patch }); save("/automation/settings/", patch); };
   const wtpl = (tpls.data ?? []).filter((t) => t.is_active);
 
+  async function addQuick(e: FormEvent) { e.preventDefault(); try { await api("/whatsapp/quick-messages/", { method: "POST", body: nq }); setNq({ title: "", body: "" }); quick.reload(); toast("Message added"); } catch (x: any) { toast(x.message, "err"); } }
   async function addRule(e: FormEvent) { e.preventDefault(); try { await api("/automation/rules/", { method: "POST", body: { keyword: nr.keyword, template: Number(nr.template) } }); setNr({ keyword: "", template: "" }); rules.reload(); toast("Rule added"); } catch (x: any) { toast(x.message, "err"); } }
   async function addTpl(e: FormEvent) {
     e.preventDefault();
@@ -53,7 +57,9 @@ export default function SettingsPage({ isAdmin }: { isAdmin: boolean }) {
             </Row>
             {c.assignment_mode === "claim" && <Row title="Auto-assign if nobody claims within" hint="Safety net so no lead is left waiting."><span className="row"><input disabled={ro} type="number" min={1} max={240} style={{ width: 80 }} value={c.claim_timeout_minutes} onChange={(e) => setC({ ...c, claim_timeout_minutes: Number(e.target.value) })} onBlur={() => upd({ claim_timeout_minutes: c.claim_timeout_minutes })} /> min</span></Row>}
             <Row title="First-contact deadline (SLA)" hint="Agent and managers are alerted if the customer isn't contacted in time."><span className="row"><input disabled={ro} type="number" min={1} max={1440} style={{ width: 80 }} value={c.sla_minutes} onChange={(e) => setC({ ...c, sla_minutes: Number(e.target.value) })} onBlur={() => upd({ sla_minutes: c.sla_minutes })} /> min</span></Row>
-            <Row title="Follow-up reminders" hint="Notify the agent the moment a follow-up is due."><Switch disabled={ro} on={c.followup_reminders} set={(v) => upd({ followup_reminders: v })} /></Row>
+            <Row title="Follow-up reminders" hint="Alert the agent 15 minutes before and again when a follow-up is due."><Switch disabled={ro} on={c.followup_reminders} set={(v) => upd({ followup_reminders: v })} /></Row>
+            <Row title="Always book the next follow-up" hint="An agent closing a follow-up on an open lead must schedule the next one, so no lead goes cold."><Switch disabled={ro} on={c.require_next_followup} set={(v) => upd({ require_next_followup: v })} /></Row>
+            <p className="muted small" style={{ margin: "8px 0 0" }}>Reminders and timeouts last ran: {c.last_cycle_at ? <b title={fmtDateTime(c.last_cycle_at)}>{timeAgo(c.last_cycle_at)}</b> : <b style={{ color: "var(--warn)" }}>never</b>}. They run every minute while anyone has the app open.</p>
           </div>
 
           <div className="card card-pad">
@@ -95,6 +101,23 @@ export default function SettingsPage({ isAdmin }: { isAdmin: boolean }) {
         </div>
 
         <div className="stack">
+          <div className="card card-pad">
+            <h3>Quick messages (own WhatsApp)</h3>
+            <p className="muted small" style={{ margin: "0 0 10px" }}>Ready-made texts agents send from their own WhatsApp. Use {"{first_name}"}, {"{name}"}, {"{project}"}, {"{agent}"}, {"{link}"} (brochure link). No Meta approval needed.</p>
+            {(quick.data ?? []).map((q) => (
+              <div key={q.id} style={{ padding: "10px 0", borderTop: "1px solid var(--border)", opacity: q.is_active ? 1 : 0.55 }}>
+                <div className="row between"><b>{q.title}</b>{isAdmin && <span className="row" style={{ gap: 4 }}>
+                  <button className="btn ghost sm" onClick={() => api(`/whatsapp/quick-messages/${q.id}/`, { method: "PATCH", body: { is_active: !q.is_active } }).then(quick.reload)}>{q.is_active ? "Hide" : "Show"}</button>
+                  <button className="btn ghost sm" aria-label="Delete message" onClick={() => confirm(`Delete "${q.title}"?`) && api(`/whatsapp/quick-messages/${q.id}/`, { method: "DELETE" }).then(quick.reload)}><Trash2 size={14} /></button></span>}</div>
+                <div className="t2 small" style={{ whiteSpace: "pre-wrap", marginTop: 4 }}>{q.body}</div>
+              </div>
+            ))}
+            {isAdmin && <form onSubmit={addQuick} style={{ display: "grid", gap: 8, marginTop: 12 }}>
+              <input placeholder="Title, e.g. Price list" value={nq.title} onChange={(e) => setNq({ ...nq, title: e.target.value })} required maxLength={80} />
+              <textarea rows={3} placeholder="Hello {first_name}, ..." value={nq.body} onChange={(e) => setNq({ ...nq, body: e.target.value })} required maxLength={1500} />
+              <button className="btn secondary sm" style={{ justifySelf: "start" }}><Plus size={14} /> Add message</button>
+            </form>}
+          </div>
           <div className="card card-pad">
             <h3>WhatsApp templates</h3>
             <p className="muted small" style={{ margin: "0 0 10px" }}>Must match templates approved in Meta Business Manager. Use {"{{1}}"}, {"{{2}}"} for variables.</p>

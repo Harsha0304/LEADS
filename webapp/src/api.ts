@@ -58,6 +58,24 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   return data as T;
 }
 
+/** POST a file (multipart form) to an authenticated endpoint. */
+export async function upload<T = any>(path: string, form: FormData, retry = true): Promise<T> {
+  const res = await fetch(`${BASE}/api${path}`, { method: "POST", headers: access ? { Authorization: `Bearer ${access}` } : {}, body: form });
+  if (res.status === 401 && retry && (await refresh())) return upload(path, form, false);
+  if (res.status === 401) { onLogout(); throw new ApiError(401, "Session expired"); }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, data);
+  return data as T;
+}
+
+/** Endpoints customers use without signing in (the public enquiry form). */
+export async function publicApi<T = any>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${BASE}/api/public${path}`, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, res.status === 429 ? "Too many tries. Please wait a minute and try again." : data);
+  return data as T;
+}
+
 /** Download a file from an authenticated endpoint (token is in memory, so a plain link would not work). */
 export async function download(path: string, filename: string) {
   const res = await fetch(`${BASE}/api${path}`, { headers: access ? { Authorization: `Bearer ${access}` } : {} });

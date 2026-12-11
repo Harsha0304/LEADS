@@ -3,6 +3,7 @@
 import logging
 from datetime import timedelta
 
+from django.db.models import Q
 from django.utils import timezone
 
 from leads.models import Activity, FollowUp, Lead
@@ -24,15 +25,20 @@ def _welcome_template(cfg, lead):
     return cfg.welcome_template if cfg.welcome_template and cfg.welcome_template.is_active else None
 
 
-def on_new_lead(lead: Lead):
+def on_new_lead(lead: Lead, actor=None):
     cfg = AutomationSettings.get()
     label = lead.name or "New lead"
-    detail = " · ".join(x for x in [lead.interest, lead.city, lead.campaign] if x)
+    detail = " · ".join(x for x in [lead.interest, lead.project.name if lead.project_id else "", lead.city, lead.campaign] if x)
+    me = getattr(actor, "pk", None)
+
+    def others(users):  # nobody is alerted about a lead they typed in themselves
+        return [u for u in users if u.pk != me]
+
     if lead.assigned_to_id:
-        nt.notify([lead.assigned_to], "new_lead", f"New lead assigned: {label}", detail, lead)
-        nt.notify([m for m in nt.active_managers()], "new_lead", f"New lead: {label} → {lead.assigned_to.name}", detail, lead)
+        nt.notify(others([lead.assigned_to]), "new_lead", f"New lead assigned: {label}", detail, lead)
+        nt.notify(others(nt.active_managers()), "new_lead", f"New lead: {label} → {lead.assigned_to.name}", detail, lead)
     else:  # claim pool: shout to every agent so someone grabs it
-        nt.notify(list(nt.active_agents()) + list(nt.active_managers()), "new_lead", f"New lead — claim it: {label}", detail, lead)
+        nt.notify(others(list(nt.active_agents()) + list(nt.active_managers())), "new_lead", f"New lead — claim it: {label}", detail, lead)
 
     if cfg.welcome_enabled and wa_client.configured() and lead.source and lead.source.name != "WhatsApp":
         tpl = _welcome_template(cfg, lead)
@@ -44,9 +50,32 @@ def on_new_lead(lead: Lead):
                 Activity.objects.create(lead=lead, kind=Activity.Kind.SYSTEM, body=f"Automated WhatsApp failed: {e}")
 
 
-def run_cycle(now=None) -> dict:
+EARLY_REMINDER = timedelta(minutes=15)
+CYCLE_EVERY = timedelta(seconds=55)
+
+
+def maybe_run_cycle(now=None) -> bool:
+    """Run the automations if nobody has in the last minute. Called from the notification poll every open browser
+    and phone makes, so reminders and claim timeouts keep working even when the separate worker process is not
+    running. The conditional UPDATE lets exactly one request (across all gunicorn workers) win each minute."""
+    now = now or timezone.now()
+    AutomationSettings.get()
+    won = AutomationSettings.objects.filter(pk=1).filter(
+        Q(last_cycle_at__isnull=True) | Q(last_cycle_at__lt=now - CYCLE_EVERY)).update(last_cycle_at=now)
+    if not won:
+        return False
+    try:
+        run_cycle(now, mark=False)
+    except Exception:
+        log.exception("automation cycle failed")
+    return True
+
+
+def run_cycle(now=None, mark=True) -> dict:
     now = now or timezone.now()
     cfg = AutomationSettings.get()
+    if mark:
+        AutomationSettings.objects.filter(pk=1).update(last_cycle_at=now)
     stats = {"claim_timeouts": 0, "sla_alerts": 0, "followup_reminders": 0, "nudges": 0}
 
     # 1. Unclaimed leads past the timeout get auto-assigned to the least busy agent
@@ -71,10 +100,19 @@ def run_cycle(now=None) -> dict:
         nt.notify(nt.active_managers(), "sla", f"SLA breach: {lead.assigned_to.name}", txt, lead)
         stats["sla_alerts"] += 1
 
-    # 3. Follow-up reminders at the due time
+    # 3. Follow-up reminders: a heads-up 15 minutes before, then again at the due time
     if cfg.followup_reminders:
+        soon = now + EARLY_REMINDER
+        for fu in FollowUp.objects.filter(done=False, early_reminded_at__isnull=True, reminded_at__isnull=True,
+                                          due_at__gt=now, due_at__lte=soon).select_related("lead", "agent"):
+            mins = max(1, round((fu.due_at - now).total_seconds() / 60))
+            nt.notify([fu.agent], "followup", f"In {mins} min: {fu.get_kind_display().lower()} with {fu.lead.name or 'lead'}",
+                      fu.note or "Get ready", fu.lead)
+            FollowUp.objects.filter(pk=fu.pk).update(early_reminded_at=now)
+            stats["followup_reminders"] += 1
         for fu in FollowUp.objects.filter(done=False, reminded_at__isnull=True, due_at__lte=now).select_related("lead", "agent"):
-            nt.notify([fu.agent], "followup", f"Follow-up due: {fu.lead.name or 'lead'}", fu.note or "Call back", fu.lead)
+            nt.notify([fu.agent], "followup", f"Follow-up due: {fu.get_kind_display().lower()} with {fu.lead.name or 'lead'}",
+                      fu.note or "Call back", fu.lead)
             FollowUp.objects.filter(pk=fu.pk).update(reminded_at=now)
             stats["followup_reminders"] += 1
 

@@ -116,3 +116,14 @@
 .int-fields{display:grid;gap:14px;margin-top:14px}
 .linkbtn{background:none;border:0;color:var(--danger);cursor:pointer;padding:0;font:inherit;text-decoration:underline}
 .ok-text{color:var(--ok);font-size:13px}
+
+/* own-WhatsApp, brochures, projects, public enquiry form */
+.btn.wa-btn{background:#1f9d55;border-color:#1f9d55;color:#fff}
+.btn.wa-btn:hover{background:#178a49;border-color:#178a49}
+.doc-row{padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2);gap:10px}
+.proj-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
+.pf-wrap{min-height:100vh;display:grid;place-items:center;padding:24px 14px;background:var(--bg)}
+.pf-card{width:100%;max-width:460px;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:24px;box-shadow:var(--shadow-sm)}
+.pf-card .brand b{color:var(--text)}
+.pf-card .brand span{color:var(--text-2)}
+.pf-hp{position:absolute;left:-9999px;width:1px;height:1px;opacity:0}

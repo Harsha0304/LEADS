@@ -72,12 +72,12 @@ def _sse_fields():
     return {"x-amz-server-side-encryption": "AES256"}
 
 
-def presign_upload(key: str, content_type: str):
+def presign_upload(key: str, content_type: str, max_bytes: int | None = None):
     """Presigned POST: S3 itself rejects wrong content-type, oversize files, or a different key."""
     fields = {"Content-Type": content_type, **_sse_fields()}
     conditions = [
         {"Content-Type": content_type},
-        ["content-length-range", 1, settings.RECORDING_MAX_BYTES],
+        ["content-length-range", 1, max_bytes or settings.RECORDING_MAX_BYTES],
         *({k: v} for k, v in _sse_fields().items()),
     ]
     return s3().generate_presigned_post(
@@ -89,10 +89,14 @@ def head(key: str):
     return s3().head_object(Bucket=conf.S3_BUCKET, Key=key)
 
 
-def presign_download(key: str, content_type: str):
+def presign_download(key: str, content_type: str, filename: str = "", expires: int | None = None):
+    disp = "inline"
+    if filename:  # ASCII-only name so every phone's browser saves it sensibly
+        safe = "".join(c if c.isalnum() or c in " ._-()" else "_" for c in filename)[:120].strip() or "file"
+        disp = f'inline; filename="{safe}"'
     return s3().generate_presigned_url(
         "get_object",
         Params={"Bucket": conf.S3_BUCKET, "Key": key, "ResponseContentType": content_type,
-                "ResponseContentDisposition": "inline"},
-        ExpiresIn=settings.PRESIGN_DOWNLOAD_SECONDS,
+                "ResponseContentDisposition": disp},
+        ExpiresIn=expires or settings.PRESIGN_DOWNLOAD_SECONDS,
     )

@@ -72,15 +72,30 @@ def change_status(lead: Lead, new_status: str, deal_value=None):
     lead.save(update_fields=fields)
 
 
+def open_duplicate(phone: str):
+    """The open lead that already has this number, if any (a closed lead may come back as a new enquiry)."""
+    phone = normalize_phone(phone)
+    if not phone:
+        return None
+    return (Lead.objects.filter(phone=phone).exclude(status__in=Lead.CLOSED)
+            .select_related("assigned_to").order_by("-created_at").first())
+
+
 def ingest_lead(*, source: LeadSource | None, name="", phone="", email="", city="", budget="",
-                interest="", message="", campaign="", external_id=None, raw=None):
-    """Create a lead (or attach a repeat enquiry to the existing open one). Returns (lead, created)."""
+                interest="", message="", campaign="", external_id=None, raw=None, project=None,
+                assign_to: User | None = None, actor: User | None = None, notify: bool = True):
+    """Create a lead (or attach a repeat enquiry to the existing open one). Returns (lead, created).
+
+    assign_to: give the new lead straight to this person (an agent adding their own walk-in), skipping the pool.
+    actor:     the staff member who typed it in (logged, and not alerted about their own lead).
+    notify:    False for bulk imports, which send one summary instead of an alert per row."""
     from automation.models import AutomationSettings
 
     phone = normalize_phone(phone)
     if not phone:
         raise ValueError("phone is required")
     cfg = AutomationSettings.get()
+    via = source.name if source else "unknown"
     with transaction.atomic():
         if external_id:
             existing = Lead.objects.filter(external_id=external_id).first()
@@ -89,28 +104,35 @@ def ingest_lead(*, source: LeadSource | None, name="", phone="", email="", city=
         dup = Lead.objects.filter(phone=phone).exclude(status__in=Lead.CLOSED).order_by("-created_at").first()
         if dup:
             Activity.objects.create(
-                lead=dup, kind=Activity.Kind.SYSTEM,
-                body=f"Repeat enquiry via {source.name if source else 'unknown'}"
-                     + (f" / {campaign}" if campaign else "") + (f": {message}" if message else ""),
+                lead=dup, user=actor, kind=Activity.Kind.SYSTEM,
+                body=f"Repeat enquiry via {via}" + (f" / {campaign}" if campaign else "") + (f": {message}" if message else ""),
             )
+            if notify and dup.assigned_to_id and dup.assigned_to_id != getattr(actor, "pk", None):
+                from automation import notify as nt
+                nt.notify(User.objects.filter(pk=dup.assigned_to_id), "new_lead", f"{dup.name or 'Your lead'} enquired again", f"Via {via}", dup)
             return dup, False
-        agent = pick_agent() if cfg.assignment_mode == "auto" else None
+        agent = assign_to or (pick_agent() if cfg.assignment_mode == "auto" else None)
         lead = Lead.objects.create(
             name=name[:160], phone=phone, email=email[:254], city=city[:80], budget=budget[:80],
-            interest=interest[:160], message=message, source=source, campaign=campaign[:160],
+            interest=interest[:160], message=message, source=source, campaign=campaign[:160], project=project,
             external_id=external_id, raw_payload=raw or {}, assigned_to=agent,
             assigned_at=timezone.now() if agent else None,
         )
-        if agent:
+        if actor:
+            Activity.objects.create(lead=lead, user=actor, kind=Activity.Kind.SYSTEM, body=f"Lead added by {actor.name} (source: {via})")
+        if assign_to:
+            note = f"Assigned to {agent.name}"
+        elif agent:
             note = f"Auto-assigned to {agent.name}"
         elif cfg.assignment_mode == "claim":
             note = "Waiting in the claim pool for an agent to take it"
         else:
             note = "No agent available; left unassigned"
-        Activity.objects.create(lead=lead, kind=Activity.Kind.ASSIGN, body=note)
-    try:  # never let a notification/WhatsApp problem lose a lead
-        from automation import engine
-        engine.on_new_lead(lead)
-    except Exception:
-        log.exception("on_new_lead failed for lead %s", lead.pk)
+        Activity.objects.create(lead=lead, user=actor if assign_to else None, kind=Activity.Kind.ASSIGN, body=note)
+    if notify:
+        try:  # never let a notification/WhatsApp problem lose a lead
+            from automation import engine
+            engine.on_new_lead(lead, actor=actor)
+        except Exception:
+            log.exception("on_new_lead failed for lead %s", lead.pk)
     return lead, True

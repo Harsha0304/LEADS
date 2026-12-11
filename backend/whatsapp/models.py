@@ -35,6 +35,10 @@ class WhatsAppMessage(models.Model):
         IN = "in", "Inbound"
         OUT = "out", "Outbound"
 
+    class Channel(models.TextChoices):
+        CLOUD = "cloud", "Company number"
+        PERSONAL = "personal", "Agent's own WhatsApp"
+
     class State(models.TextChoices):
         RECEIVED = "received", "Received"
         QUEUED = "queued", "Queued"
@@ -45,6 +49,8 @@ class WhatsAppMessage(models.Model):
 
     lead = models.ForeignKey("leads.Lead", on_delete=models.PROTECT, related_name="wa_messages")
     direction = models.CharField(max_length=3, choices=Direction.choices)
+    channel = models.CharField(max_length=8, choices=Channel.choices, default=Channel.CLOUD,
+                               help_text="personal = sent from the agent's own phone; logged here, delivery not tracked")
     wa_id = models.CharField(max_length=120, unique=True, null=True, blank=True)
     kind = models.CharField(max_length=12, default="text")  # text | template | image | audio | document | other
     body = models.TextField(blank=True)
@@ -58,3 +64,19 @@ class WhatsAppMessage(models.Model):
 
     class Meta:
         ordering = ["created_at"]
+
+
+class QuickMessage(models.Model):
+    """Ready-made texts agents send from their own WhatsApp. No Meta approval needed.
+    Placeholders: {name} {first_name} {project} {agent} {agent_phone} {link}"""
+
+    title = models.CharField(max_length=80)
+    body = models.TextField(max_length=1500)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["title"]
+
+    def __str__(self):
+        return self.title
