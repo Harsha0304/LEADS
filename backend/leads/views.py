@@ -1,3 +1,4 @@
+import secrets
 from collections import Counter
 from datetime import timedelta
 
@@ -9,6 +10,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters, serializers, status, viewsets
 from rest_framework.decorators import action, api_view
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.response import Response
 
 from accounts.models import User
@@ -16,9 +18,10 @@ from accounts.permissions import Perm
 from automation import notify as nt
 from core import audit
 
-from .models import Activity, FollowUp, Lead, normalize_phone
+from . import importer
+from .models import Activity, FollowUp, Lead, LeadSource, normalize_phone
 from .privacy import policy
-from .services import assign_lead, change_status, claim_lead, touch_contact
+from .services import assign_lead, change_status, claim_lead, ingest_lead, open_duplicate, touch_contact
 
 
 class ActivitySerializer(serializers.ModelSerializer):
@@ -33,6 +36,8 @@ class ActivitySerializer(serializers.ModelSerializer):
 class FollowUpSerializer(serializers.ModelSerializer):
     lead_name = serializers.SerializerMethodField()
     lead_phone = serializers.SerializerMethodField()
+    lead_status = serializers.CharField(source="lead.status", read_only=True)
+    agent_name = serializers.CharField(source="agent.name", read_only=True)
 
     def get_lead_name(self, o):
         return o.lead.name or policy(self.context["request"]).phone(o.lead.phone)
@@ -42,13 +47,15 @@ class FollowUpSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = FollowUp
-        fields = ["id", "lead", "lead_name", "lead_phone", "agent", "due_at", "note", "done", "done_at"]
-        read_only_fields = ["id", "agent", "done_at", "lead_name", "lead_phone"]
+        fields = ["id", "lead", "lead_name", "lead_phone", "lead_status", "agent", "agent_name", "kind", "due_at", "note",
+                  "done", "done_at", "outcome", "outcome_note"]
+        read_only_fields = ["id", "agent", "agent_name", "done_at", "lead_name", "lead_phone", "lead_status"]
 
 
 class LeadSerializer(serializers.ModelSerializer):
     assigned_to_name = serializers.CharField(source="assigned_to.name", read_only=True, default=None)
     source_name = serializers.CharField(source="source.name", read_only=True, default=None)
+    project_name = serializers.CharField(source="project.name", read_only=True, default=None)
     phone_visible = serializers.SerializerMethodField()
     window_open = serializers.SerializerMethodField()
     mine = serializers.SerializerMethodField()
@@ -56,10 +63,15 @@ class LeadSerializer(serializers.ModelSerializer):
     class Meta:
         model = Lead
         fields = ["id", "name", "phone", "phone_visible", "email", "city", "budget", "interest", "message", "source", "source_name",
-                  "campaign", "status", "assigned_to", "assigned_to_name", "mine", "next_followup_at", "assigned_at",
-                  "first_contact_at", "won_at", "deal_value", "wa_unread", "window_open", "created_at", "updated_at"]
-        read_only_fields = ["id", "source", "source_name", "campaign", "assigned_to", "assigned_to_name", "next_followup_at",
+                  "project", "project_name", "campaign", "status", "assigned_to", "assigned_to_name", "mine", "next_followup_at",
+                  "assigned_at", "first_contact_at", "won_at", "deal_value", "wa_unread", "window_open", "created_at", "updated_at"]
+        read_only_fields = ["id", "source", "source_name", "project_name", "campaign", "assigned_to", "assigned_to_name", "next_followup_at",
                             "assigned_at", "first_contact_at", "won_at", "deal_value", "wa_unread", "created_at", "updated_at"]
+
+    def validate_project(self, p):
+        if p is not None and not p.is_active:
+            raise serializers.ValidationError("That project is switched off")
+        return p
 
     def get_phone_visible(self, o):
         return not policy(self.context["request"]).masked
@@ -132,11 +144,99 @@ class LeadViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Claim this lead first")
         return lead
 
-    def perform_create(self, serializer):
-        u = self.request.user
-        agent = not u.can("leads.view_all")
-        lead = serializer.save(assigned_to=u if agent else None, assigned_at=timezone.now() if agent else None)
-        Activity.objects.create(lead=lead, user=u, kind=Activity.Kind.SYSTEM, body="Lead created manually")
+    def create(self, request, *args, **kwargs):
+        """Add a lead by hand (walk-in, phone enquiry, referral...). Goes through the same intake as the ad forms,
+        so a number that is already an open lead is never added twice and the right people are alerted."""
+        ser = self.get_serializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        d, u = ser.validated_data, request.user
+        dup = open_duplicate(d["phone"])
+        if dup:
+            visible = u.can("leads.view_all") or dup.assigned_to_id in (None, u.id)
+            owner = dup.assigned_to.name if dup.assigned_to else "the new-leads pool"
+            return Response({"detail": f"This number is already an open lead ({dup.name or 'no name'}), with {owner}.",
+                             "lead": dup.pk if visible else None}, status=status.HTTP_409_CONFLICT)
+        source = _manual_source(request.data.get("source"))
+        owner = None
+        if not u.can("leads.view_all"):
+            owner = u  # an agent's own walk-in stays with them
+        elif request.data.get("assign_to") and u.can("leads.assign"):
+            owner = User.objects.filter(pk=request.data.get("assign_to"), is_active=True, role=User.Role.AGENT).first()
+            if owner is None:
+                raise serializers.ValidationError({"assign_to": "Choose an active agent"})
+        lead, _ = ingest_lead(source=source, name=d.get("name", ""), phone=d["phone"], email=d.get("email", ""), city=d.get("city", ""),
+                              budget=d.get("budget", ""), interest=d.get("interest", ""), message=d.get("message", ""),
+                              project=d.get("project"), assign_to=owner, actor=u)
+        due = request.data.get("followup_at")
+        if due and lead.assigned_to_id:
+            fs = FollowUpSerializer(data={"lead": lead.pk, "due_at": due, "kind": request.data.get("followup_kind") or "call",
+                                          "note": "First follow-up"}, context={"request": request})
+            if fs.is_valid():
+                fs.save(agent=lead.assigned_to)
+                refresh_next_followup(lead)
+        audit.log(request, "lead.created_manually", lead, source=source.name)
+        lead.refresh_from_db()
+        return Response(LeadSerializer(lead, context={"request": request}).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=["post"], url_path="import", permission_classes=[Perm("leads.import")])
+    def import_csv(self, request):
+        """Upload a CSV. Without commit=1 nothing is saved: the answer is a preview (new / already a lead / no phone).
+        With commit=1 every row goes through the normal intake, then one summary alert is sent instead of one per lead."""
+        f = request.FILES.get("file")
+        if not f:
+            raise serializers.ValidationError({"file": "Choose a CSV file"})
+        try:
+            rows, cols, is_meta = importer.parse(f.read(importer.MAX_BYTES + 1))
+        except ValueError as e:
+            raise serializers.ValidationError({"file": str(e)})
+        src_id = request.data.get("source")
+        if src_id:
+            source = LeadSource.objects.filter(pk=src_id, is_active=True).first()
+            if not source:
+                raise serializers.ValidationError({"source": "Unknown source"})
+        else:
+            source = LeadSource.objects.get_or_create(name="Meta Lead Ads" if is_meta else "CSV import",
+                                                      defaults={"kind": "meta" if is_meta else "manual"})[0]
+        pol, seen, out = policy(request), set(), []
+        existing_ext = set(Lead.objects.filter(external_id__in=[r["external_id"] for r in rows if r["external_id"]])
+                           .values_list("external_id", flat=True))
+        open_phones = set(Lead.objects.filter(phone__in=[r["phone"] for r in rows if r["phone"]])
+                          .exclude(status__in=Lead.CLOSED).values_list("phone", flat=True))
+        for r in rows:
+            if not r["phone"]:
+                st = "invalid"
+            elif r["external_id"] in existing_ext or r["phone"] in open_phones or r["phone"] in seen:
+                st = "duplicate"
+            else:
+                st = "new"
+            seen.add(r["phone"])
+            out.append({**r, "status": st})
+        counts = Counter(r["status"] for r in out)
+        if str(request.data.get("commit")) not in ("1", "true", "True"):
+            return Response({"preview": [{"row": r["row"], "name": r["name"], "phone": pol.phone(r["phone"]) or r["phone_raw"],
+                                          "city": r["city"], "campaign": r["campaign"], "status": r["status"]} for r in out[:200]],
+                             "counts": counts, "columns": cols, "source": source.name, "total": len(out)})
+        created = []
+        for r in out:
+            if r["status"] == "invalid":
+                continue
+            lead, new = ingest_lead(source=source, name=r["name"], phone=r["phone"], email=r["email"], city=r["city"],
+                                    budget=r["budget"], interest=r["interest"], message=r["message"], campaign=r["campaign"],
+                                    external_id=r["external_id"], raw={"import_row": r["row"]}, actor=request.user, notify=False)
+            if new:
+                created.append(lead)
+        n = len(created)
+        if n:
+            pooled = sum(1 for x in created if not x.assigned_to_id)
+            title = f"{n} new lead{'s' if n != 1 else ''} imported from {source.name}"
+            if pooled:
+                nt.notify(nt.active_agents(), "new_lead", title, f"{pooled} waiting in New leads. Claim them.")
+            nt.notify([m for m in nt.active_managers() if m.pk != request.user.pk], "system", title, f"By {request.user.name}")
+            for agent_id, k in Counter(x.assigned_to_id for x in created if x.assigned_to_id).items():
+                nt.notify(User.objects.filter(pk=agent_id), "new_lead", f"{k} imported lead{'s' if k != 1 else ''} assigned to you", source.name)
+        audit.log(request, "lead.imported", source=source.name, created=n, rows=len(out))
+        return Response({"created": n, "duplicates": counts.get("duplicate", 0), "invalid": counts.get("invalid", 0),
+                         "source": source.name}, status=status.HTTP_201_CREATED)
 
     def perform_update(self, serializer):
         if policy(self.request).masked:
@@ -254,8 +354,8 @@ class LeadViewSet(viewsets.ModelViewSet):
         lead = self.get_object()
         if not lead.assigned_to_id:
             raise serializers.ValidationError("Assign the lead before scheduling a follow-up")
-        ser = FollowUpSerializer(data={"lead": lead.pk, "due_at": request.data.get("due_at"), "note": request.data.get("note", "")},
-                                 context={"request": request})
+        ser = FollowUpSerializer(data={"lead": lead.pk, "due_at": request.data.get("due_at"), "note": request.data.get("note", ""),
+                                       "kind": request.data.get("kind") or FollowUp.Kind.CALL}, context={"request": request})
         ser.is_valid(raise_exception=True)
         fu = ser.save(agent=lead.assigned_to)
         refresh_next_followup(lead)
@@ -280,36 +380,145 @@ class LeadViewSet(viewsets.ModelViewSet):
 
 class FollowUpViewSet(viewsets.ModelViewSet):
     serializer_class = FollowUpSerializer
-    filterset_fields = ["done", "agent", "lead"]
+    filterset_fields = ["done", "agent", "lead", "kind"]
     ordering_fields = ["due_at"]
-    http_method_names = ["get", "patch", "head", "options"]
+    http_method_names = ["get", "patch", "delete", "head", "options"]
     pagination_class = None
 
     def get_queryset(self):
-        qs = FollowUp.objects.select_related("lead")
+        qs = FollowUp.objects.select_related("lead", "agent")
         u = self.request.user
         qs = qs if u.can("leads.view_all") else qs.filter(agent=u)
         when = self.request.query_params.get("when")
         now = timezone.now()
+        end = now.astimezone().replace(hour=23, minute=59, second=59)
         if when == "overdue":
             qs = qs.filter(done=False, due_at__lt=now)
         elif when == "today":
-            end = now.astimezone().replace(hour=23, minute=59, second=59)
             qs = qs.filter(done=False, due_at__lte=end)
+        elif when == "upcoming":
+            qs = qs.filter(done=False, due_at__gt=end)
+        elif when == "done":
+            qs = qs.filter(done=True, done_at__gte=now - timedelta(days=14)).order_by("-done_at")
         return qs
 
     def partial_update(self, request, *args, **kwargs):
+        """Mark done (with what happened and, optionally, the next follow-up), reschedule, or edit the note/kind."""
+        from automation.models import AutomationSettings
+
         fu = self.get_object()
-        if "done" in request.data:
-            done = bool(request.data["done"])
-            fu.done, fu.done_at = done, (timezone.now() if done else None)
-            fu.save(update_fields=["done", "done_at"])
-        if "due_at" in request.data:
-            ser = self.get_serializer(fu, data={"due_at": request.data["due_at"]}, partial=True)
-            ser.is_valid(raise_exception=True)
-            ser.save()
+        d = request.data
+        with transaction.atomic():
+            edits = {k: d[k] for k in ("due_at", "note", "kind") if k in d}
+            if edits:
+                ser = self.get_serializer(fu, data=edits, partial=True)
+                ser.is_valid(raise_exception=True)
+                fu = ser.save()
+                if "due_at" in edits:  # a new time means new reminders
+                    FollowUp.objects.filter(pk=fu.pk).update(reminded_at=None, early_reminded_at=None)
+            if "done" in d:
+                done = d["done"] in (True, "true", "1", 1)
+                nxt = d.get("next_due_at")
+                if done and not nxt and fu.lead.status not in Lead.CLOSED and AutomationSettings.get().require_next_followup \
+                        and not fu.lead.followups.filter(done=False).exclude(pk=fu.pk).exists():
+                    raise serializers.ValidationError({"next_due_at": "Schedule the next follow-up before closing this one"})
+                outcome = str(d.get("outcome", "") or "")
+                if outcome and outcome not in FollowUp.Outcome.values:
+                    raise serializers.ValidationError({"outcome": "Invalid outcome"})
+                fu.done, fu.done_at = done, (timezone.now() if done else None)
+                fu.outcome, fu.outcome_note = (outcome, str(d.get("outcome_note", ""))[:300]) if done else ("", "")
+                fu.save(update_fields=["done", "done_at", "outcome", "outcome_note"])
+                if done and (fu.outcome or fu.outcome_note):
+                    Activity.objects.create(lead=fu.lead, user=request.user, kind=Activity.Kind.NOTE,
+                                            body=f"{fu.get_kind_display()} done: {fu.get_outcome_display() if fu.outcome else ''}"
+                                                 + (f" ({fu.outcome_note})" if fu.outcome_note else ""))
+                    touch_contact(fu.lead, request.user)
+                if done and nxt:
+                    ns = FollowUpSerializer(data={"lead": fu.lead_id, "due_at": nxt, "kind": d.get("next_kind") or fu.kind,
+                                                  "note": str(d.get("next_note", ""))[:300]}, context={"request": request})
+                    ns.is_valid(raise_exception=True)
+                    ns.save(agent=fu.lead.assigned_to or fu.agent)
         refresh_next_followup(fu.lead)
+        fu.refresh_from_db()
         return Response(self.get_serializer(fu).data)
+
+    def destroy(self, request, *args, **kwargs):
+        fu = self.get_object()
+        lead = fu.lead
+        fu.delete()
+        refresh_next_followup(lead)
+        audit.log(request, "followup.deleted", lead)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def _manual_source(raw):
+    """The source a person picked when adding a lead by hand, or the plain 'Manual entry' one."""
+    if raw:
+        s = LeadSource.objects.filter(pk=raw, is_active=True).first()
+        if not s:
+            raise serializers.ValidationError({"source": "Unknown source"})
+        return s
+    return LeadSource.objects.get_or_create(name="Manual entry", defaults={"kind": LeadSource.Kind.MANUAL})[0]
+
+
+class LeadSourceSerializer(serializers.ModelSerializer):
+    leads = serializers.IntegerField(source="lead_count", read_only=True, default=0)
+
+    class Meta:
+        model = LeadSource
+        fields = ["id", "name", "kind", "token", "is_active", "leads"]
+        read_only_fields = ["id", "token", "leads"]
+        # form-encoded posts omit unticked booleans; a new source should start switched on
+        extra_kwargs = {"is_active": {"default": True}}
+
+    def validate_kind(self, k):
+        if k not in (LeadSource.Kind.WEBSITE, LeadSource.Kind.MANUAL):
+            raise serializers.ValidationError("Meta and Google sources are created by their connections")
+        return k
+
+    def to_representation(self, o):
+        d = super().to_representation(o)
+        if not self.context["request"].user.can("integrations.manage"):
+            d.pop("token")  # the token lets anyone post leads in; only admins see it
+        return d
+
+
+class SourceAccess(BasePermission):
+    def has_permission(self, request, view):
+        u = request.user
+        return bool(u and u.is_authenticated and (request.method in SAFE_METHODS or u.can("integrations.manage")))
+
+
+class LeadSourceViewSet(viewsets.ModelViewSet):
+    """Where leads come from. Everyone can list them (to pick one when adding a lead); admins add website forms
+    (each gets its own token and public form page) and manual sources like Walk-in or Referral."""
+    serializer_class = LeadSourceSerializer
+    permission_classes = [SourceAccess]
+    pagination_class = None
+    http_method_names = ["get", "post", "patch", "head", "options"]  # no delete: leads keep their source
+
+    def get_queryset(self):
+        qs = LeadSource.objects.annotate(lead_count=Count("leads")).order_by("kind", "name")
+        if not self.request.user.can("integrations.manage"):
+            qs = qs.filter(is_active=True)
+        return qs
+
+    def perform_create(self, serializer):
+        s = serializer.save()
+        audit.log(self.request, "source.created", s, kind=s.kind)
+
+    def perform_update(self, serializer):
+        s = serializer.save()
+        audit.log(self.request, "source.changed", s, fields=list(self.request.data.keys()))
+
+    @action(detail=True, methods=["post"], url_path="new-token")
+    def new_token(self, request, pk=None):
+        """If a form token leaks (spam), issue a new one; the old form/snippet stops working."""
+        s = self.get_object()
+        s.token = secrets.token_urlsafe(32)
+        s.save(update_fields=["token"])
+        audit.log(request, "source.token_rotated", s)
+        return Response(self.get_serializer(s).data)
 
 
 @api_view(["GET"])

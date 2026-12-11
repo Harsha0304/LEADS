@@ -15,6 +15,8 @@ from .models import AutomationSettings, CampaignRule, IncentivePlan, Notificatio
 # ───────── notifications (every user: their own feed) ─────────
 @api_view(["GET"])
 def notifications(request):
+    from .engine import maybe_run_cycle
+    maybe_run_cycle()  # keeps reminders/timeouts running even without the separate worker (at most once a minute)
     qs = Notification.objects.filter(user=request.user)
     after = request.query_params.get("after")
     unread = qs.filter(is_read=False).count()
@@ -42,6 +44,7 @@ class SettingsSerializer(serializers.ModelSerializer):
     class Meta:
         model = AutomationSettings
         exclude = ["id"]
+        read_only_fields = ["last_cycle_at"]
 
 
 class IncentiveSerializer(serializers.ModelSerializer):

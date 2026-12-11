@@ -15,10 +15,12 @@ from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
 
 from core import audit
 from leads.models import Lead
+from leads.models import Activity
 from leads.privacy import policy
+from leads.services import touch_contact
 
 from . import client, services
-from .models import WhatsAppMessage, WhatsAppTemplate
+from .models import QuickMessage, WhatsAppMessage, WhatsAppTemplate
 
 
 class WebhookThrottle(AnonRateThrottle):
@@ -67,7 +69,7 @@ class MessageSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = WhatsAppMessage
-        fields = ["id", "direction", "kind", "body", "template_name", "state", "error", "sent_by", "sent_by_name", "automated", "created_at"]
+        fields = ["id", "direction", "channel", "kind", "body", "template_name", "state", "error", "sent_by", "sent_by_name", "automated", "created_at"]
 
 
 @api_view(["GET"])
@@ -151,4 +153,55 @@ class TemplateViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = WhatsAppTemplate.objects.all()
+        return qs if self.request.user.can("settings.manage") else qs.filter(is_active=True)
+
+
+@api_view(["POST"])
+@throttle_classes([SendThrottle, UserRateThrottle])
+def personal_message(request, pk):
+    """WhatsApp from the agent's own phone (until the company number is approved by Meta).
+    direction=out: log the message and return the wa.me link that opens WhatsApp with it ready to send.
+    direction=in:  the agent notes what the customer replied, so the conversation stays in the lead's history.
+    The app cannot see whether it was really sent or delivered; the log records that the agent opened it."""
+    if not request.user.can("whatsapp.personal"):
+        raise PermissionDenied("Your role cannot message customers from your own WhatsApp")
+    lead = Lead.objects.filter(pk=pk).first()
+    u = request.user
+    if not lead or not (u.can("leads.view_all") or lead.assigned_to_id == u.id):
+        return Response(status=404)
+    text = str(request.data.get("text", "")).strip()
+    if not text or len(text) > 1500:
+        raise serializers.ValidationError({"text": "Write a message (max 1500 characters)"})
+    inbound = request.data.get("direction") == "in"
+    msg = WhatsAppMessage.objects.create(lead=lead, direction="in" if inbound else "out", channel="personal", kind="text", body=text,
+                                         state="received" if inbound else "sent", sent_by=u)
+    if inbound:
+        Activity.objects.create(lead=lead, user=u, kind=Activity.Kind.WHATSAPP, body=f"Customer replied on WhatsApp (noted by {u.name}): {text[:200]}")
+    else:
+        Activity.objects.create(lead=lead, user=u, kind=Activity.Kind.WHATSAPP, body=f"WhatsApp from own phone: {text[:200]}")
+    touch_contact(lead, u)
+    lead.save(update_fields=["updated_at"])
+    audit.log(request, "whatsapp.personal_logged", lead, direction=msg.direction)
+    out = MessageSerializer(msg).data
+    if not inbound:
+        from urllib.parse import quote
+        out["url"] = f"https://wa.me/{client.to_wa_number(lead.phone)}?text={quote(text)}"
+    return Response(out, status=201)
+
+
+class QuickMessageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = QuickMessage
+        fields = ["id", "title", "body", "is_active"]
+
+
+class QuickMessageViewSet(viewsets.ModelViewSet):
+    """Ready-made texts for the own-WhatsApp composer. Everyone reads the active ones; settings managers edit them."""
+    serializer_class = QuickMessageSerializer
+    permission_classes = [IsAdminOrReadOnly]
+    pagination_class = None
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+
+    def get_queryset(self):
+        qs = QuickMessage.objects.all()
         return qs if self.request.user.can("settings.manage") else qs.filter(is_active=True)

@@ -1,6 +1,6 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { LayoutDashboard, Users, KanbanSquare, BellRing, Mic, UsersRound, ShieldCheck, Search, Moon, Sun, LogOut, Menu, Flame, MessageCircle, Trophy, BarChart3, Settings, Clock3, Command, PlugZap, KeyRound, CircleQuestionMark } from "lucide-react";
+import { LayoutDashboard, Users, KanbanSquare, BellRing, Mic, UsersRound, ShieldCheck, Search, Moon, Sun, LogOut, Menu, Flame, MessageCircle, Trophy, BarChart3, Settings, Clock3, Command, PlugZap, KeyRound, CircleQuestionMark, Building2 } from "lucide-react";
 import { api, can, logout, restore, setLogoutHandler, User } from "./api";
 import { Avatar, ToastProvider } from "./ui";
 import Notifications from "./Notifications";
@@ -25,6 +25,7 @@ import FollowUps from "./pages/FollowUps";
 import Recordings from "./pages/Recordings";
 import Team from "./pages/Team";
 import Audit from "./pages/Audit";
+import Projects from "./pages/Projects";
 
 function useTheme() {
   const [theme, setTheme] = useState<string>(() => document.documentElement.dataset.theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
@@ -94,7 +95,7 @@ export default function App() {
     { id: "p-profile", label: "My profile, password & feature guide", group: "Go to", run: go("/profile") },
     { id: "p-leads", label: "My leads", group: "Go to", run: go("/leads") }, ...(P("pipeline.board") ? [{ id: "p-board", label: "Pipeline board", group: "Go to", run: go("/leads?view=board") }] : []),
     { id: "p-wa", label: "WhatsApp inbox", group: "Go to", run: go("/whatsapp") }, { id: "p-fu", label: "Follow-ups", group: "Go to", run: go("/followups") },
-    { id: "p-rec", label: "Call library", group: "Go to", run: go("/recordings") }, { id: "p-lb", label: "Leaderboard", group: "Go to", run: go("/leaderboard") },
+    { id: "p-rec", label: "Call library", group: "Go to", run: go("/recordings") }, { id: "p-proj", label: "Projects & brochures", group: "Go to", run: go("/projects") }, { id: "p-lb", label: "Leaderboard", group: "Go to", run: go("/leaderboard") },
     ...(P("reports.view") ? [{ id: "p-rep", label: "Team reports", group: "Go to", run: go("/reports") }] : []),
     ...(P("attendance.view") ? [{ id: "p-att", label: "Attendance", group: "Go to", run: go("/attendance") }] : []),
     ...(P("users.manage") ? [{ id: "p-team", label: "Team", group: "Go to", run: go("/team") }] : []),
@@ -130,6 +131,7 @@ export default function App() {
             {(P("whatsapp.send") || P("whatsapp.view_all")) && link("/whatsapp", <MessageCircle size={18} />, "WhatsApp", unreadWa)}
             {link("/followups", <BellRing size={18} />, "Follow-ups", overdue)}
             {link("/recordings", <Mic size={18} />, "Call library")}
+            {link("/projects", <Building2 size={18} />, "Projects & brochures")}
             <div className="nav-label">Performance</div>
             {P("leaderboard.view") && link("/leaderboard", <Trophy size={18} />, "Leaderboard")}
             {P("reports.view") && link("/reports", <BarChart3 size={18} />, "Team reports")}
@@ -178,7 +180,8 @@ export default function App() {
               {P("roles.manage") && <Route path="/roles" element={<Roles />} />}
               {P("attendance.view") && <Route path="/attendance" element={<Attendance canTrail={P("location.view")} canManage={P("location.manage")} />} />}
               {P("settings.view") && <Route path="/settings" element={<SettingsPage isAdmin={P("settings.manage")} />} />}
-              <Route path="/followups" element={<FollowUps />} />
+              <Route path="/followups" element={<FollowUps user={user} />} />
+              <Route path="/projects" element={<Projects user={user} />} />
               <Route path="/recordings" element={<Recordings user={user} />} />
               {P("users.manage") && <Route path="/team" element={<Team isAdmin />} />}
               {P("audit.view") && <Route path="/audit" element={<Audit />} />}

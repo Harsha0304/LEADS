@@ -52,6 +52,7 @@ class Lead(models.Model):
     message = models.TextField(blank=True)
 
     source = models.ForeignKey(LeadSource, null=True, blank=True, on_delete=models.SET_NULL, related_name="leads")
+    project = models.ForeignKey("projects.Project", null=True, blank=True, on_delete=models.SET_NULL, related_name="leads")
     campaign = models.CharField(max_length=160, blank=True)
     external_id = models.CharField(max_length=80, unique=True, null=True, blank=True)
     raw_payload = models.JSONField(default=dict, blank=True)
@@ -101,12 +102,32 @@ class Activity(models.Model):
 
 
 class FollowUp(models.Model):
+    class Kind(models.TextChoices):
+        CALL = "call", "Call back"
+        SITE_VISIT = "site_visit", "Site visit"
+        MEETING = "meeting", "Meeting"
+        WHATSAPP = "whatsapp", "WhatsApp"
+        OTHER = "other", "Other"
+
+    class Outcome(models.TextChoices):
+        CONNECTED = "connected", "Spoke to the customer"
+        NO_ANSWER = "no_answer", "No answer"
+        INTERESTED = "interested", "Interested"
+        VISIT_DONE = "visit_done", "Site visit done"
+        NOT_INTERESTED = "not_interested", "Not interested"
+        RESCHEDULED = "rescheduled", "Customer asked to call later"
+        OTHER = "other", "Other"
+
     lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name="followups")
     agent = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="followups")
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.CALL)
     due_at = models.DateTimeField(db_index=True)
     note = models.CharField(max_length=300, blank=True)
     done = models.BooleanField(default=False)
     done_at = models.DateTimeField(null=True, blank=True)
+    outcome = models.CharField(max_length=14, choices=Outcome.choices, blank=True)
+    outcome_note = models.CharField(max_length=300, blank=True)
+    early_reminded_at = models.DateTimeField(null=True, blank=True, help_text="'Due in 15 minutes' alert sent")
     reminded_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

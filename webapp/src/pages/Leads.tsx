@@ -1,34 +1,102 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ChevronLeft, ChevronRight, KanbanSquare, List, Plus, Search, Undo2, UserCog, Users, X, CalendarClock } from "lucide-react";
-import { api, can, STATUSES, User } from "../api";
+import { ChevronLeft, ChevronRight, KanbanSquare, List, Plus, Search, Undo2, Upload, UserCog, Users, X, CalendarClock } from "lucide-react";
+import { api, can, STATUSES, upload, User } from "../api";
 import { DealModal } from "../components";
-import { Avatar, Empty, Modal, SkelRows, SourceTag, StatusBadge, fmtDateTime, isOverdue, timeAgo, useToast } from "../ui";
+import { FU_KINDS, Project, Source, toLocalInput } from "../Sales";
+import { Avatar, Empty, Modal, SkelRows, SourceTag, StatusBadge, fmtDateTime, isOverdue, timeAgo, useFetch, useToast } from "../ui";
 
 type Lead = { id: number; name: string; phone: string; status: string; city: string; interest: string; budget: string; source_name: string | null; assigned_to: number | null; assigned_to_name: string | null; next_followup_at: string | null; created_at: string };
 type Page = { results: Lead[]; count: number };
 const COLS = ["new", "contacted", "interested", "site_visit", "negotiation", "won", "lost", "unreachable"];
 const PAGE = 15;
 
-function NewLeadModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+function NewLeadModal({ user, onClose, onDone }: { user: User; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
-  const [f, setF] = useState({ name: "", phone: "", email: "", city: "", interest: "", budget: "", message: "" });
-  const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
+  const nav = useNavigate();
+  const mgr = can(user, "leads.view_all");
+  const sources = useFetch(() => api<Source[]>("/sources/"), []);
+  const projects = useFetch(() => api<Project[]>("/projects/"), []);
+  const agents = useFetch(() => (can(user, "leads.assign") ? api<{ id: number; name: string }[]>("/auth/agents/") : Promise.resolve([])), []);
+  const [f, setF] = useState({ name: "", phone: "", email: "", city: "", interest: "", budget: "", message: "", source: "", project: "", assign_to: "", followup_at: "", followup_kind: "call" });
+  const [err, setErr] = useState(""); const [dup, setDup] = useState<number | null>(null); const [busy, setBusy] = useState(false);
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const manual = (sources.data ?? []).filter((s) => s.kind === "manual" || s.kind === "website");
   async function save(e: FormEvent) {
-    e.preventDefault(); setBusy(true); setErr("");
-    try { await api("/leads/", { method: "POST", body: f }); toast("Lead created"); onDone(); onClose(); }
-    catch (x: any) { setErr(x.message); } finally { setBusy(false); }
+    e.preventDefault(); setBusy(true); setErr(""); setDup(null);
+    const body: Record<string, unknown> = { ...f, project: f.project ? Number(f.project) : null, followup_at: f.followup_at ? new Date(f.followup_at).toISOString() : undefined };
+    for (const k of ["source", "assign_to"]) if (!body[k]) delete body[k];
+    try { const l = await api<{ id: number }>("/leads/", { method: "POST", body }); toast("Lead added"); onDone(); onClose(); nav(`/leads/${l.id}`); }
+    catch (x: any) { setErr(x.message); if (x.status === 409) setDup(x.data?.lead ?? null); } finally { setBusy(false); }
   }
   return (
-    <Modal title="Add a lead" onClose={onClose} footer={<><button className="btn secondary" onClick={onClose}>Cancel</button><button className="btn" form="newlead" disabled={busy}>{busy ? "Saving…" : "Create lead"}</button></>}>
+    <Modal title="Add a lead" onClose={onClose} footer={<><button className="btn secondary" onClick={onClose}>Cancel</button><button className="btn" form="newlead" disabled={busy}>{busy ? "Saving…" : "Add lead"}</button></>}>
       <form id="newlead" onSubmit={save} style={{ display: "grid", gap: 14 }}>
-        <div className="form-2"><label className="field">Name<input value={f.name} onChange={set("name")} autoFocus /></label><label className="field">Phone *<input value={f.phone} onChange={set("phone")} required placeholder="98765 43210" /></label></div>
+        <div className="form-2"><label className="field">Name<input value={f.name} onChange={set("name")} autoFocus /></label><label className="field">Phone *<input value={f.phone} onChange={set("phone")} required placeholder="98765 43210" inputMode="tel" /></label></div>
+        <div className="form-2">
+          <label className="field">Where did they come from?<select value={f.source} onChange={set("source")}><option value="">Manual entry</option>{manual.filter((s) => s.name !== "Manual entry").map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+          <label className="field">Project<select value={f.project} onChange={set("project")}><option value="">Not decided</option>{(projects.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        </div>
         <div className="form-2"><label className="field">Email<input type="email" value={f.email} onChange={set("email")} /></label><label className="field">City<input value={f.city} onChange={set("city")} /></label></div>
-        <div className="form-2"><label className="field">Interested in<input value={f.interest} onChange={set("interest")} placeholder="3BHK, plot…" /></label><label className="field">Budget<input value={f.budget} onChange={set("budget")} placeholder="80L – 1Cr" /></label></div>
+        <div className="form-2"><label className="field">Looking for<input value={f.interest} onChange={set("interest")} placeholder="Plot, villa, 2BHK…" /></label><label className="field">Budget<input value={f.budget} onChange={set("budget")} placeholder="20 – 30 L" /></label></div>
         <label className="field">Notes<textarea rows={2} value={f.message} onChange={set("message")} /></label>
-        {err && <p className="err-text">{err}</p>}
+        {mgr && (agents.data?.length ?? 0) > 0 && (
+          <label className="field">Give to<select value={f.assign_to} onChange={set("assign_to")}><option value="">New-leads pool (agents claim it)</option>{agents.data!.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+        )}
+        {(!mgr || f.assign_to) && (
+          <div className="form-2">
+            <label className="field">First follow-up<input type="datetime-local" value={f.followup_at} min={toLocalInput(new Date())} onChange={set("followup_at")} /></label>
+            <label className="field">Type<select value={f.followup_kind} onChange={set("followup_kind")}>{Object.entries(FU_KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+          </div>
+        )}
+        {err && <p className="err-text">{err} {dup && <button type="button" className="linkbtn" style={{ color: "var(--brand)" }} onClick={() => { onClose(); nav(`/leads/${dup}`); }}>Open that lead</button>}</p>}
       </form>
+    </Modal>
+  );
+}
+
+type Preview = { preview: { row: number; name: string; phone: string; city: string; campaign: string; status: string }[]; counts: Record<string, number>; columns: string[]; source: string; total: number };
+
+/** Upload a Facebook / Instagram / Google lead export (or any sheet saved as CSV): preview first, then import. */
+function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const sources = useFetch(() => api<Source[]>("/sources/"), []);
+  const [file, setFile] = useState<File | null>(null);
+  const [source, setSource] = useState("");
+  const [pv, setPv] = useState<Preview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  async function run(commit: boolean) {
+    if (!file) return;
+    setBusy(true); setErr("");
+    const fd = new FormData(); fd.append("file", file); if (source) fd.append("source", source); if (commit) fd.append("commit", "1");
+    try {
+      const r = await upload<any>("/leads/import/", fd);
+      if (commit) { toast(`${r.created} new lead${r.created === 1 ? "" : "s"} added from ${r.source}${r.duplicates ? ` · ${r.duplicates} already existed` : ""}`); onDone(); onClose(); }
+      else setPv(r);
+    } catch (x: any) { setErr(x.message); } finally { setBusy(false); }
+  }
+  const c = pv?.counts ?? {};
+  return (
+    <Modal title="Import leads from a file" onClose={onClose}
+      footer={<><button className="btn secondary" onClick={onClose}>Cancel</button>
+        {pv ? <button className="btn" disabled={busy || !c.new} onClick={() => run(true)}>{busy ? "Importing…" : `Import ${c.new ?? 0} new lead${c.new === 1 ? "" : "s"}`}</button>
+          : <button className="btn" disabled={busy || !file} onClick={() => run(false)}>{busy ? "Reading…" : "Check file"}</button>}</>}>
+      <div style={{ display: "grid", gap: 12 }}>
+        <p className="muted small" style={{ margin: 0 }}>Facebook / Instagram: Ads Manager → Leads Center (or the form in Meta Business Suite) → Download CSV. Google Ads: Lead form → Download leads. Any sheet works if it has a phone column. Numbers already in the system are not added twice.</p>
+        <input type="file" accept=".csv,.tsv,.txt,text/csv" onChange={(e) => { setFile(e.target.files?.[0] ?? null); setPv(null); }} aria-label="CSV file" />
+        <label className="field">Source<select value={source} onChange={(e) => { setSource(e.target.value); setPv(null); }}><option value="">Detect automatically</option>{(sources.data ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+        {err && <p className="err-text">{err}</p>}
+        {pv && <>
+          <div className="row wrap"><span className="tag" style={{ color: "var(--ok)" }}>{c.new ?? 0} new</span><span className="tag">{c.duplicate ?? 0} already leads</span>{!!c.invalid && <span className="tag" style={{ color: "var(--warn)" }}>{c.invalid} without a phone</span>}<span className="muted small">Source: {pv.source} · columns found: {pv.columns.join(", ")}</span></div>
+          <div className="table-wrap" style={{ maxHeight: 260, overflow: "auto" }}>
+            <table><thead><tr><th>Row</th><th>Name</th><th>Phone</th><th>City</th><th>Campaign</th><th></th></tr></thead>
+              <tbody>{pv.preview.map((r) => <tr key={r.row}><td>{r.row}</td><td>{r.name}</td><td className="mono">{r.phone}</td><td>{r.city}</td><td>{r.campaign}</td>
+                <td>{r.status === "new" ? <span style={{ color: "var(--ok)" }}>New</span> : r.status === "duplicate" ? <span className="muted">Already a lead</span> : <span style={{ color: "var(--warn)" }}>No phone</span>}</td></tr>)}</tbody></table>
+          </div>
+          {pv.total > pv.preview.length && <span className="muted small">Showing the first {pv.preview.length} of {pv.total} rows.</span>}
+        </>}
+      </div>
     </Modal>
   );
 }
@@ -86,6 +154,7 @@ export default function Leads({ user }: { user: User }) {
   const [loading, setLoading] = useState(true);
   const [agents, setAgents] = useState<{ id: number; name: string }[]>([]);
   const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
   const canAssign = can(user, "leads.assign");
   // bulk reassign: ticked lead ids (kept while paging), or "everything that matches the filters"
   const [sel, setSel] = useState<Set<number>>(new Set());
@@ -161,6 +230,7 @@ export default function Leads({ user }: { user: User }) {
             <button className={view === "table" ? "on" : ""} onClick={() => set("view", "")}><List size={15} /> List</button>
             {canBoard && <button className={view === "board" ? "on" : ""} onClick={() => set("view", "board")}><KanbanSquare size={15} /> Board</button>}
           </div>
+          {can(user, "leads.import") && <button className="btn secondary" onClick={() => setImporting(true)}><Upload size={16} /> Import</button>}
           <button className="btn" onClick={() => setAdding(true)}><Plus size={16} /> Add lead</button>
         </div>
       </div>
@@ -234,7 +304,8 @@ export default function Leads({ user }: { user: User }) {
         </Modal>
       )}
       {dealFor !== null && <DealModal onClose={() => setDealFor(null)} onConfirm={(v) => { const id = dealFor; setDealFor(null); doMove(id, "won", v); }} />}
-      {adding && <NewLeadModal onClose={() => setAdding(false)} onDone={load} />}
+      {adding && <NewLeadModal user={user} onClose={() => setAdding(false)} onDone={load} />}
+      {importing && <ImportModal onClose={() => setImporting(false)} onDone={load} />}
     </>
   );
 }

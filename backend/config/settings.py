@@ -40,7 +40,7 @@ INSTALLED_APPS = [
     "recordings",
     "whatsapp",
     "automation",
-    "reports", "attendance",
+    "reports", "attendance", "projects",
 ]
 
 MIDDLEWARE = [
@@ -118,7 +118,7 @@ REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.UserRateThrottle"],
     "DEFAULT_THROTTLE_RATES": {
-        "user": "600/min", "login": "10/min", "refresh": "120/min", "wa_send": "40/min", "ping": "120/min", "intake": "60/min", "recording_url": "60/min",
+        "user": "600/min", "login": "10/min", "refresh": "120/min", "wa_send": "40/min", "ping": "120/min", "intake": "60/min", "recording_url": "60/min", "public": "120/min",
     },
 }
 
