@@ -57,9 +57,9 @@ class IntakeTests(APITestCase):
     def test_meta_valid_signature_creates_lead(self):
         body = json.dumps({"entry": [{"changes": [{"field": "leadgen", "value": {"leadgen_id": "123"}}]}]}).encode()
         sig = "sha256=" + hmac.new(b"s3cret", body, hashlib.sha256).hexdigest()
-        graph = mock.Mock(**{"json.return_value": {"field_data": [
+        graph = mock.Mock(status_code=200, **{"json.return_value": {"field_data": [
             {"name": "full_name", "values": ["Asha"]}, {"name": "phone_number", "values": ["+919000000001"]}]}})
-        with mock.patch("leads.webhooks.requests.get", return_value=graph):
+        with mock.patch("leads.meta_sync.requests.get", return_value=graph):
             r = self.client.post("/webhooks/meta/", body, content_type="application/json",
                                  headers={"X-Hub-Signature-256": sig})
         self.assertEqual(r.status_code, 200)

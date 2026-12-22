@@ -19,7 +19,7 @@ def F(key, label, secret=False, help=""):
     return {"key": key, "label": label, "secret": secret, "help": help}
 
 
-OPTIONAL = {"S3_KMS_KEY_ID", "S3_ENDPOINT_URL", "EXOTEL_SUBDOMAIN"}
+OPTIONAL = {"S3_KMS_KEY_ID", "S3_ENDPOINT_URL", "EXOTEL_SUBDOMAIN", "META_PAGE_ID", "META_API_VERSION"}
 GROUPS = [
     {"id": "general", "title": "Public address", "icon": "globe", "fields": [
         F("PUBLIC_API_URL", "Public https address of this platform", False, "e.g. https://leads.cspromoters.in (used to build webhook URLs)")]},
@@ -30,7 +30,9 @@ GROUPS = [
         F("WHATSAPP_VERIFY_TOKEN", "Webhook verify token", True, "Any random string; paste the same one in Meta")]},
     {"id": "meta", "title": "Meta Lead Ads (Facebook / Instagram forms)", "icon": "megaphone", "webhook": "/api/webhooks/meta/", "fields": [
         F("META_APP_SECRET", "App secret", True), F("META_PAGE_ACCESS_TOKEN", "Page access token", True, "Needs the leads_retrieval permission"),
-        F("META_VERIFY_TOKEN", "Webhook verify token", True)]},
+        F("META_VERIFY_TOKEN", "Webhook verify token", True),
+        F("META_PAGE_ID", "Page ID (optional)", False, "Leave blank to use the page the token belongs to"),
+        F("META_API_VERSION", "Graph API version (optional)", False, "Default v21.0. Use the latest version shown in your Meta app dashboard")]},
     {"id": "google", "title": "Google Ads lead forms", "icon": "search", "webhook": "/api/webhooks/google/", "fields": [
         F("GOOGLE_ADS_WEBHOOK_KEY", "Webhook key", True, "Paste the same key in the Google lead form webhook settings")]},
     {"id": "s3", "title": "Amazon S3 (call recordings)", "icon": "cloud", "fields": [
@@ -124,13 +126,13 @@ def _t_whatsapp():
 
 
 def _t_meta():
-    if not conf.META_PAGE_ACCESS_TOKEN:
+    from leads import meta_sync
+    if not meta_sync.configured():
         raise ValueError("Enter the page access token first.")
-    r = requests.get("https://graph.facebook.com/v21.0/me", params={"access_token": conf.META_PAGE_ACCESS_TOKEN}, timeout=10)
-    d = r.json()
-    if r.status_code != 200:
-        raise ValueError(d.get("error", {}).get("message", f"Meta returned {r.status_code}"))
-    return f"Token is valid for {d.get('name', 'your page')}."
+    try:
+        return meta_sync.status_text()
+    except meta_sync.MetaError as e:
+        raise ValueError(str(e))
 
 
 def _xml(text, tag):
@@ -172,3 +174,45 @@ def _t_s3():
     if got.status_code != 200 or got.content != payload:
         raise ValueError(f"The test file was stored but could not be played back (HTTP {got.status_code}). {storage.reason(_xml(got.text, 'Code'))}")
     return f"Storage works: a test file was uploaded, checked and played back. Phone recordings will be saved in {conf.S3_BUCKET}."
+
+
+# ---------------------------------------------------------------- Meta Lead Ads pull
+
+def _meta_state():
+    from leads.models import MetaSync
+    s = MetaSync.get()
+    return {"last_run_at": s.last_run_at, "last_finished_at": s.last_finished_at, "covered_until": s.covered_until,
+            "pending": bool(s.resume), "stats": s.last_stats, "error": s.last_error}
+
+
+@api_view(["GET", "POST"])
+@permission_classes([Perm("integrations.manage")])
+def meta_sync_view(request):
+    """GET: where the pull got to. POST {full: bool}: pull now (stops after ~40 s; press again to carry on)."""
+    from leads import meta_sync
+    if request.method == "POST":
+        invalidate()
+        full = bool(request.data.get("full"))
+        try:
+            stats = meta_sync.sync(full=full, budget=40, trigger="manual")
+        except meta_sync.MetaError as e:
+            audit.log(request, "integrations.meta_sync", None, full=full, ok=False)
+            return Response({"detail": str(e)}, status=400)
+        if stats.get("busy"):
+            return Response({"detail": "A pull is already running. Try again in a minute."}, status=409)
+        audit.log(request, "integrations.meta_sync", None, full=full, ok=True, created=stats.get("created"))
+        return Response({"ok": True, "state": _meta_state()})
+    return Response(_meta_state())
+
+
+@api_view(["POST"])
+@permission_classes([Perm("integrations.manage")])
+def meta_subscribe_view(request):
+    from leads import meta_sync
+    invalidate()
+    try:
+        msg, ok = meta_sync.subscribe_page(), True
+    except meta_sync.MetaError as e:
+        msg, ok = str(e), False
+    audit.log(request, "integrations.meta_subscribe", None, ok=ok)
+    return Response({"ok": True, "message": msg} if ok else {"detail": msg}, status=200 if ok else 400)
