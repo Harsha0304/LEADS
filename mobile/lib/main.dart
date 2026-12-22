@@ -15,7 +15,7 @@ void main() async {
   if (signedIn) UploadQueue.start(); // retry anything left from an earlier dropped connection, and keep retrying
   runApp(MaterialApp(
     navigatorKey: navKey,
-    title: 'CS Leads',
+    title: 'CS Leads Management',
     theme: ThemeData(colorSchemeSeed: const Color(0xFF1F5EFF), useMaterial3: true),
     home: signedIn ? const HomeScreen() : const LoginScreen(),
   ));

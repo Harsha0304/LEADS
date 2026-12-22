@@ -2,12 +2,13 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight, CloudOff, Mic, Pause, Play, ShieldCheck } from "lucide-react";
 import { api, can, User } from "../api";
+import { DeleteRecordingButton } from "../components";
 import { Avatar, Empty, SkelRows, fmtDateTime, fmtDuration, useFetch, useToast } from "../ui";
 
 type Rec = { id: string; lead: number; lead_name: string; lead_phone: string; agent_name: string; started_at: string; duration_seconds: number; consent_announced: boolean; source: string; size_bytes: number };
 const SIZE = 12;
 
-function Item({ r }: { r: Rec }) {
+function Item({ r, canDelete, onDeleted }: { r: Rec; canDelete: boolean; onDeleted: () => void }) {
   const toast = useToast();
   const [url, setUrl] = useState("");
   const play = () => api<{ url: string }>(`/recordings/${r.id}/url/`).then((d) => setUrl(d.url)).catch((e) => toast(e.message, "err"));
@@ -22,13 +23,14 @@ function Item({ r }: { r: Rec }) {
       </div>
       <span className="tag">{r.source === "telephony" ? "Office line" : r.source === "manual" ? "Uploaded" : "App"}</span>
       {!r.consent_announced && <span className="tag" style={{ color: "var(--warn)" }}>No consent flag</span>}
+      {canDelete && <DeleteRecordingButton id={r.id} onDone={onDeleted} />}
     </div>
   );
 }
 
 export default function Recordings({ user }: { user: User }) {
   const [page, setPage] = useState(1);
-  const { data, loading } = useFetch(() => api<{ results: Rec[]; count: number }>(`/recordings/?page=${page}&page_size=${SIZE}`), [page]);
+  const { data, loading, reload } = useFetch(() => api<{ results: Rec[]; count: number }>(`/recordings/?page=${page}&page_size=${SIZE}`), [page]);
   const health = useFetch(() => api<{ storage_ready: boolean }>("/recordings/health/").catch(() => ({ storage_ready: true })), []);
   const count = data?.count ?? 0;
   return (
@@ -46,7 +48,7 @@ export default function Recordings({ user }: { user: User }) {
       <div className="card">
         {loading ? <SkelRows /> : !data?.results.length ? <Empty icon={<Mic size={24} />} title="No recordings yet" hint="Recordings from the Android app and office-line calls appear here." /> : (
           <>
-            {data.results.map((r) => <Item key={r.id} r={r} />)}
+            {data.results.map((r) => <Item key={r.id} r={r} canDelete={can(user, "records.delete")} onDeleted={reload} />)}
             <div className="pager"><span>{count} recording{count === 1 ? "" : "s"}</span><div className="row"><button className="btn secondary sm" disabled={page <= 1} onClick={() => setPage(page - 1)}><ChevronLeft size={15} /></button><span>{page}</span><button className="btn secondary sm" disabled={page * SIZE >= count} onClick={() => setPage(page + 1)}><ChevronRight size={15} /></button></div></div>
           </>
         )}

@@ -1,8 +1,8 @@
 import { FormEvent, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { Building2, ExternalLink, FileText, Hand, Lock, MessageCircle, Share2, Users } from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { Building2, ExternalLink, FileText, Hand, Lock, MessageCircle, Share2, Trash2, Users } from "lucide-react";
 import Chat from "../Chat";
-import { DealModal, inr } from "../components";
+import { DealModal, DeleteRecordingButton, inr } from "../components";
 import { ArrowLeft, BellPlus, Calendar, Check, CheckCheck, Mail, MapPin, MessageSquareText, Mic, Pause, Phone, PhoneCall, Play, Smartphone, Wallet, Home, ArrowRightLeft, UserCog, Clock } from "lucide-react";
 import { api, can, STATUSES, User } from "../api";
 import { FollowUpDoneModal, FU_KINDS, Project, Share, ShareModal, WhatsAppComposer, inHours, shareUrl, toLocalInput } from "../Sales";
@@ -16,7 +16,7 @@ const STEPS = ["new", "contacted", "interested", "site_visit", "negotiation", "w
 const OUTCOMES = ["No answer", "Call back later", "Asked for price list", "Interested – sending details", "Site visit booked", "Not interested"];
 
 
-function RecordingRow({ r }: { r: Rec }) {
+function RecordingRow({ r, canDelete, onDeleted }: { r: Rec; canDelete: boolean; onDeleted: () => void }) {
   const toast = useToast();
   const [url, setUrl] = useState("");
   const load = () => api<{ url: string }>(`/recordings/${r.id}/url/`).then((d) => setUrl(d.url)).catch((e) => toast(e.message, "err"));
@@ -31,12 +31,15 @@ function RecordingRow({ r }: { r: Rec }) {
         </div>
         {url && <audio controls autoPlay src={url} />}
       </div>
+      {canDelete && <DeleteRecordingButton id={r.id} onDone={onDeleted} />}
     </div>
   );
 }
 
 export default function LeadDetail({ user }: { user: User }) {
   const isManager = can(user, "leads.view_all");
+  const canDelete = can(user, "records.delete");
+  const navigate = useNavigate();
   const canAssign = can(user, "leads.assign");
   const canClaim = can(user, "leads.claim");
   const { id } = useParams();
@@ -102,6 +105,15 @@ export default function LeadDetail({ user }: { user: User }) {
     try { await api(`/leads/${id}/followup/`, { method: "POST", body: { due_at: d.toISOString(), note, kind: fuKind } }); toast(`Follow-up set for ${fmtDateTime(d.toISOString())}`); setCustom(""); refresh(); setTab("followups"); }
     catch (x: any) { toast(x.message, "err"); }
   }
+  async function removeLead() {
+    const who = l?.name || l?.phone || "this lead";
+    if (!confirm(`Delete the lead "${who}" permanently?\n\nThis also deletes its call recordings, call logs, WhatsApp messages, follow-ups and history. It cannot be undone.`)) return;
+    try {
+      const r = await api<{ files_kept: number }>(`/leads/${id}/`, { method: "DELETE" });
+      toast(r.files_kept ? `Lead deleted. ${r.files_kept} recording file(s) stay in storage (the storage keys cannot delete files).` : "Lead deleted");
+      navigate("/leads");
+    } catch (x: any) { toast(x.message, "err"); }
+  }
   async function assign(agent: number) {
     try { await api(`/leads/${id}/assign/`, { method: "POST", body: { agent } }); toast("Lead reassigned"); refresh(); } catch (x: any) { toast(x.message, "err"); }
   }
@@ -152,6 +164,7 @@ export default function LeadDetail({ user }: { user: User }) {
               </label>
             )}
             {l.message && <div className="tag" style={{ display: "block", marginTop: 14, padding: 10, fontWeight: 400, fontStyle: "italic" }}>“{l.message}”</div>}
+            {canDelete && <button className="btn ghost sm" style={{ marginTop: 14, color: "var(--bad)" }} onClick={removeLead}><Trash2 size={14} /> Delete lead</button>}
           </div>
           <div className="card card-pad">
             <h3 style={{ marginBottom: 10 }}><Users size={15} style={{ verticalAlign: -2 }} /> Handled by</h3>
@@ -231,7 +244,7 @@ export default function LeadDetail({ user }: { user: User }) {
               </div>
             )}
             {tab === "whatsapp" && canWork && <Chat leadId={Number(id)} onSent={refresh} />}
-            {tab === "recordings" && (recs.data?.results.length ? recs.data.results.map((r) => <RecordingRow key={r.id} r={r} />) : <Empty icon={<Mic size={24} />} title="No recordings yet" hint="Calls placed through the app or office line appear here." />)}
+            {tab === "recordings" && (recs.data?.results.length ? recs.data.results.map((r) => <RecordingRow key={r.id} r={r} canDelete={canDelete} onDeleted={() => { recs.reload(); acts.reload(); }} />) : <Empty icon={<Mic size={24} />} title="No recordings yet" hint="Calls placed through the app or office line appear here." />)}
             {tab === "followups" && (fus.data?.length ? fus.data.map((f) => (
               <div key={f.id} className={`fu-row ${isOverdue(f.due_at) ? "late" : ""}`}>
                 <div className="grow"><b>{fmtDateTime(f.due_at)}</b> <span className="tag">{FU_KINDS[f.kind] ?? f.kind}</span>{isOverdue(f.due_at) && <span className="late-flag"> · overdue</span>}<div className="t2 small">{f.note || FU_KINDS[f.kind] || "Follow-up"}</div></div>

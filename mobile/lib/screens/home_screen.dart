@@ -79,7 +79,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_tab >= tabs.length) _tab = 0;
     return Scaffold(
       appBar: AppBar(
-        title: Text(tabs[_tab].label == 'Today' ? 'CS Leads' : tabs[_tab].label),
+        title: Text(tabs[_tab].label == 'Today' ? 'CS Leads Management' : tabs[_tab].label),
         actions: [
           IconButton(
             onPressed: _openAlerts,
