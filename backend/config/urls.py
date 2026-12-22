@@ -24,6 +24,8 @@ urlpatterns = [
     path("api/public/", include("leads.public_urls")),
     path("api/admin/integrations/", core_integrations.integrations),
     path("api/admin/integrations/test/", core_integrations.test_connection),
+    path("api/admin/integrations/meta/sync/", core_integrations.meta_sync_view),
+    path("api/admin/integrations/meta/subscribe/", core_integrations.meta_subscribe_view),
     path("webhooks/", include("leads.webhook_urls")),
     path("api/webhooks/", include("leads.webhook_urls")),  # same endpoints; this path is proxied by BDMS nginx
 ]

@@ -9,8 +9,6 @@ import hmac
 import json
 import logging
 
-import requests
-from django.conf import settings
 from core.dynamic import conf
 from django.http import HttpResponse
 from rest_framework.decorators import api_view, authentication_classes, permission_classes, throttle_classes
@@ -20,11 +18,11 @@ from rest_framework.throttling import AnonRateThrottle
 
 from core import audit
 
+from . import meta_sync
 from .models import LeadSource
 from .services import ingest_lead
 
 log = logging.getLogger(__name__)
-GRAPH = "https://graph.facebook.com/v21.0"
 
 
 class IntakeThrottle(AnonRateThrottle):
@@ -81,33 +79,33 @@ def meta_webhook(request):
         audit.log(request, "intake.meta_bad_signature")
         return HttpResponse(status=403)
 
-    src = _source("meta", "Meta Lead Ads")
     try:
         payload = json.loads(request.body)
     except ValueError:
         return HttpResponse(status=400)
+    src, failed = meta_sync.source(), False
     for entry in payload.get("entry", []):
         for change in entry.get("changes", []):
             if change.get("field") != "leadgen":
                 continue
-            lead_id = str(change["value"].get("leadgen_id", ""))
+            value = change.get("value") or {}
+            lead_id = str(value.get("leadgen_id", ""))
+            if not lead_id:
+                continue
+            # Each lead on its own: one bad lead must not hold back the others in the same delivery.
             try:
-                r = requests.get(f"{GRAPH}/{lead_id}", params={"access_token": conf.META_PAGE_ACCESS_TOKEN,
-                                                         "fields": "field_data,campaign_name,ad_name,adset_name,form_id,created_time"}, timeout=10)
-                r.raise_for_status()
-                data = r.json()
-                f = _fields(data.get("field_data"))
-                ingest_lead(
-                    source=src, external_id=f"meta:{lead_id}", raw=data,
-                    name=_first(f, "full_name", "name"), phone=_first(f, "phone_number", "phone"),
-                    email=f.get("email", ""), city=_first(f, "city"), budget=_first(f, "budget"),
-                    interest=_first(f, "interest", "property_type"),
-                    campaign=str(data.get("campaign_name") or data.get("ad_name") or change["value"].get("ad_id") or ""),
-                )
+                data = meta_sync.fetch_lead(lead_id)
+                ingest_lead(source=src, external_id=f"meta:{lead_id}", raw=data,
+                            **meta_sync.map_lead(data, fallback_campaign=str(value.get("ad_id") or "")))
+            except ValueError as e:  # no usable phone number: retrying will not help
+                log.warning("Meta lead %s skipped: %s", lead_id, e)
             except Exception:
-                # Return non-200 so Meta retries delivery.
+                # Answer non-200 so Meta retries; leads already saved are matched on their id and not added twice.
+                # The scheduled pull (meta_sync) picks up anything Meta gives up on.
                 log.exception("Meta lead %s failed", lead_id)
-                return HttpResponse(status=502)
+                failed = True
+    if failed:
+        return HttpResponse(status=502)
     return HttpResponse("ok")
 
 

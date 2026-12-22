@@ -173,6 +173,9 @@ TELEPHONY_ANNOUNCES_RECORDING = env("TELEPHONY_ANNOUNCES_RECORDING", "0") == "1"
 META_APP_SECRET = env("META_APP_SECRET")
 META_VERIFY_TOKEN = env("META_VERIFY_TOKEN")
 META_PAGE_ACCESS_TOKEN = env("META_PAGE_ACCESS_TOKEN")
+META_PAGE_ID = env("META_PAGE_ID")  # optional: taken from the page token when blank
+META_API_VERSION = env("META_API_VERSION", "v21.0")
+META_SYNC_MINUTES = env("META_SYNC_MINUTES", "15")  # how often the lead pull runs by itself (min 5)
 GOOGLE_ADS_WEBHOOK_KEY = env("GOOGLE_ADS_WEBHOOK_KEY")
 
 # WhatsApp Business Cloud API (one company number shared by the whole team)

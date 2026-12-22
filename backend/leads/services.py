@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from accounts.models import User
 
-from .models import Activity, Lead, LeadSource, normalize_phone
+from .models import Activity, ExternalRef, Lead, LeadSource, normalize_phone
 
 log = logging.getLogger(__name__)
 
@@ -101,8 +101,13 @@ def ingest_lead(*, source: LeadSource | None, name="", phone="", email="", city=
             existing = Lead.objects.filter(external_id=external_id).first()
             if existing:
                 return existing, False
+            ref = ExternalRef.objects.filter(external_id=external_id).select_related("lead").first()
+            if ref:  # already recorded as a repeat enquiry (re-sync / provider retry)
+                return ref.lead, False
         dup = Lead.objects.filter(phone=phone).exclude(status__in=Lead.CLOSED).order_by("-created_at").first()
         if dup:
+            if external_id:
+                ExternalRef.objects.create(external_id=external_id, lead=dup)
             Activity.objects.create(
                 lead=dup, user=actor, kind=Activity.Kind.SYSTEM,
                 body=f"Repeat enquiry via {via}" + (f" / {campaign}" if campaign else "") + (f": {message}" if message else ""),

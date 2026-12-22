@@ -135,5 +135,31 @@ class FollowUp(models.Model):
         ordering = ["due_at"]
 
 
+class ExternalRef(models.Model):
+    """A provider lead id (e.g. "meta:123") that was folded into an existing lead as a repeat enquiry.
+    Lead.external_id holds only the first id, so this stops a re-sync or a webhook retry logging the same
+    enquiry again."""
+    external_id = models.CharField(max_length=80, unique=True)
+    lead = models.ForeignKey(Lead, on_delete=models.CASCADE, related_name="external_refs")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class MetaSync(models.Model):
+    """Single row (pk=1): where the Meta Lead Ads pull got to. A pull stops after a time budget (a web request
+    or poll must not hang) and saves `resume`; the next run carries on from there."""
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    last_finished_at = models.DateTimeField(null=True, blank=True, help_text="When the last complete pass ended")
+    covered_until = models.DateTimeField(null=True, blank=True, help_text="Every lead created before this has been pulled")
+    resume = models.JSONField(default=dict, blank=True)
+    last_stats = models.JSONField(default=dict, blank=True)
+    last_error = models.CharField(max_length=300, blank=True)
+    locked_until = models.DateTimeField(null=True, blank=True)
+
+    @classmethod
+    def get(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+
 def mask_phone(p: str) -> str:
     return (p[:3] + "•" * max(0, len(p) - 7) + p[-4:]) if len(p) > 7 else "••••"

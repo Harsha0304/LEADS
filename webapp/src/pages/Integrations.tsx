@@ -1,5 +1,5 @@
 import { FormEvent, ReactNode, useEffect, useState } from "react";
-import { Check, CheckCircle2, Cloud, Copy, Globe, KeyRound, Megaphone, MessageCircle, Phone, PlugZap, Plus, Search, Shuffle, XCircle } from "lucide-react";
+import { BellRing, Check, CheckCircle2, Cloud, Copy, DownloadCloud, Globe, KeyRound, Megaphone, MessageCircle, Phone, PlugZap, Plus, RefreshCw, Search, Shuffle, XCircle } from "lucide-react";
 import { api } from "../api";
 import { Source } from "../Sales";
 import { SkelRows, useFetch, useToast } from "../ui";
@@ -13,7 +13,7 @@ const rand = () => Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) =>
 const STEPS: Record<string, string[]> = {
   whatsapp: ["Create a WhatsApp Business account and add your number in Meta Business Manager.", "Create a System User token with whatsapp_business_messaging and paste it below.", "Click Save, then in Meta > WhatsApp > Configuration set the webhook URL below and the same verify token. Subscribe to \"messages\".", "Press Test connection."],
   s3: ["Easiest: on a PC signed in to AWS, run deploy\\setup-aws-s3.ps1. It creates the bucket and the limited IAM user and prints the values to paste below.", "Or by hand: a private S3 bucket (Block all public access = ON, default encryption on) and an IAM user allowed only s3:PutObject and s3:GetObject on recordings/* plus s3:ListBucket on the bucket.", "Paste the bucket, region and keys, Save, then Test connection. It uploads, checks and plays back a tiny test file, so a pass means recordings will really be saved."],
-  meta: ["In your Meta app add Webhooks > Page > leadgen and use the webhook URL and verify token below.", "Paste the app secret and a page access token with leads_retrieval.", "Until Meta approves the app, download the leads CSV from Meta and use Leads > Import instead."],
+  meta: ["In your Meta app add Webhooks > Page > leadgen and use the webhook URL and verify token below.", "Paste the app secret and a page access token with leads_retrieval and pages_manage_metadata, then Save.", "Press Subscribe page, then Pull full history to bring in every lead already on your forms. After that new leads arrive within seconds, and a pull every 15 minutes catches anything missed.", "Until Meta approves the app, download the leads CSV from Meta and use Leads > Import instead."],
   google: ["Press the shuffle button to make a webhook key, then Save.", "In Google Ads open the campaign's lead form asset > Lead delivery > Webhook integration.", "Paste the webhook URL and the same key there, then press \"Send test data\". The test lead appears in New leads within seconds."],
 };
 
@@ -71,6 +71,51 @@ function Card({ g, onSaved }: { g: Group; onSaved: () => void }) {
         {TESTABLE.includes(g.id) && <button className="btn secondary" disabled={busy || dirty} onClick={test} title={dirty ? "Save first" : ""}><PlugZap size={15} /> Test connection</button>}
         {res && <span className={res.ok ? "ok-text" : "err-text"} style={{ flex: 1 }}>{res.ok ? "✓ " : "✗ "}{res.message}</span>}
       </div>
+      {g.id === "meta" && g.fields.some((f) => f.key === "META_PAGE_ACCESS_TOKEN" && f.set) && <MetaPull />}
+    </div>
+  );
+}
+
+type PullState = { last_run_at: string | null; last_finished_at: string | null; covered_until: string | null; pending: boolean; error: string;
+  stats: { created?: number; existing?: number; skipped?: number; fetched?: number; forms?: number; total_forms?: number; done?: boolean; trigger?: string; full?: boolean } };
+const when = (s: string | null) => (s ? new Date(s).toLocaleString() : "never");
+
+/** Pull leads straight from the Meta lead forms: history, and anything the webhook missed. */
+function MetaPull() {
+  const toast = useToast();
+  const st = useFetch(() => api<PullState>("/admin/integrations/meta/sync/"), []);
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; message: string } | null>(null);
+  async function pull(full: boolean) {
+    if (full && !confirm("Pull every lead from all your Meta lead forms? Leads already here are skipped, and older leads arrive without alerting each agent.")) return;
+    setBusy(full ? "full" : "sync"); setMsg(null);
+    try {
+      const r = await api<{ ok: boolean; state: PullState }>("/admin/integrations/meta/sync/", { method: "POST", body: { full } });
+      const s = r.state.stats;
+      setMsg({ ok: true, message: `${s.created ?? 0} new lead${s.created === 1 ? "" : "s"}, ${s.existing ?? 0} already here, ${s.skipped ?? 0} without a phone number.` + (r.state.pending ? " Not finished yet: press Continue." : "") });
+      if (s.created) toast(`${s.created} Meta lead${s.created === 1 ? "" : "s"} brought in`);
+    } catch (e: any) { setMsg({ ok: false, message: e.message }); }
+    finally { setBusy(""); st.reload(); }
+  }
+  async function subscribe() {
+    setBusy("sub"); setMsg(null);
+    try { setMsg(await api("/admin/integrations/meta/subscribe/", { method: "POST" })); }
+    catch (e: any) { setMsg({ ok: false, message: e.message }); } finally { setBusy(""); }
+  }
+  const s = st.data;
+  return (
+    <div className="meta-pull" style={{ borderTop: "1px solid var(--border)", marginTop: 14, paddingTop: 12 }}>
+      <div className="row between wrap"><b>Lead sync</b>
+        {s && <span className="muted small">{s.covered_until ? `Complete up to ${when(s.covered_until)}` : "History not pulled yet"} · last run {when(s.last_run_at)}</span>}</div>
+      {s?.error && !msg && <div className="err-text small" style={{ marginTop: 6 }}>Last pull failed: {s.error}</div>}
+      {s?.stats?.trigger && !s.error && <div className="muted small" style={{ marginTop: 6 }}>
+        Last pull ({s.stats.trigger === "auto" ? "automatic" : "by hand"}): {s.stats.created ?? 0} new, {s.stats.existing ?? 0} already here, {s.stats.skipped ?? 0} skipped, {s.stats.forms ?? 0}/{s.stats.total_forms ?? 0} forms read.</div>}
+      <div className="row wrap" style={{ marginTop: 10 }}>
+        <button className="btn secondary sm" disabled={!!busy} onClick={() => pull(false)}><RefreshCw size={14} /> {busy === "sync" ? "Pulling…" : s?.pending ? "Continue" : "Sync now"}</button>
+        <button className="btn secondary sm" disabled={!!busy} onClick={() => pull(true)}><DownloadCloud size={14} /> {busy === "full" ? "Pulling…" : "Pull full history"}</button>
+        <button className="btn ghost sm" disabled={!!busy} onClick={subscribe} title="Make the page send new leads to this platform instantly"><BellRing size={14} /> Subscribe page</button>
+      </div>
+      {msg && <div className={msg.ok ? "ok-text small" : "err-text small"} style={{ marginTop: 8 }}>{msg.ok ? "✓ " : "✗ "}{msg.message}</div>}
     </div>
   );
 }
@@ -121,7 +166,7 @@ function LeadSources({ websiteUrl }: { websiteUrl: string }) {
       <ol className="int-steps">
         <li><b>Ads without a website</b> (Instagram, Facebook, Google): create a form below and use its <b>form link</b> as the ad's website URL. Every enquiry lands in New leads straight away. Add <span className="mono">?utm_campaign=name</span> to the link to see which ad it came from.</li>
         <li><b>Your own website</b>: copy the <b>website code</b> into the page, or have your web developer post to the URL with the token.</li>
-        <li><b>Facebook / Instagram instant forms</b>: until the Meta connection is approved, download the leads CSV from Meta and use <b>Leads → Import</b>.</li>
+        <li><b>Facebook / Instagram instant forms</b>: connect Meta Lead Ads above. New leads arrive within seconds and <b>Pull full history</b> brings in every lead already on your forms. Until the Meta connection is approved, download the leads CSV from Meta and use <b>Leads → Import</b>.</li>
       </ol>
       <form className="row wrap" onSubmit={add} style={{ margin: "10px 0" }}>
         <input placeholder={kind === "website" ? "Form name, e.g. Instagram – Green Meadows" : "Source name, e.g. Newspaper ad"} value={name} onChange={(e) => setName(e.target.value)} required style={{ minWidth: 260 }} />

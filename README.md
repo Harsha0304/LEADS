@@ -46,6 +46,8 @@ Production: `docker compose up -d` (set `DB_PASSWORD`, fill `backend/.env`), beh
 | Google Ads lead form | `POST /webhooks/google/` | `google_key` in payload must equal `GOOGLE_ADS_WEBHOOK_KEY` |
 | Website / landing page | `POST /webhooks/website/` JSON `{name, phone, email, city, budget, interest, message, utm_campaign}` | Header `X-Source-Token`: create a `LeadSource` (kind *website*) in Django admin and copy its token. Hidden field `website_hp` is a bot honeypot. |
 
+**Pulling every Meta lead (history + anything the webhook missed).** Admin > Integrations > Meta Lead Ads > *Lead sync*: **Pull full history** lists every lead form on the page and fetches all their leads; **Sync now** fetches only leads since the last complete pass (with a 1-hour overlap). The automation cycle also pulls by itself every `META_SYNC_MINUTES` (default 15, minimum 5). A pull stops after about 40 s (8 s when it runs from a browser/phone poll) and saves where it got to, so large histories finish over several runs; the access token is never stored with that progress. Leads are matched on `meta:<lead id>` (same id as the webhook and the CSV import), so nothing is added twice; a repeat enquiry from a known phone is logged once only. Leads older than 24 h arrive quietly (no per-lead alert or WhatsApp welcome) and one summary goes to agents and managers. Custom form questions are kept on the lead as "Form answers". **Subscribe page** subscribes the page to `leadgen` (the token needs `pages_manage_metadata`), and **Test connection** checks the token, lists forms, confirms `leads_retrieval` and the subscription. Optional settings: `META_PAGE_ID` (default: the token's page), `META_API_VERSION` (default `v21.0`; set it to a version your Meta app dashboard lists as current). Imported leads keep Meta's own `created_time` in the stored payload; `created_at` is when they entered this system.
+
 Every new lead is de-duplicated by phone (repeat enquiries are added to the existing open lead's timeline) and **auto-assigned to the active agent with the fewest open leads**. Follow-ups show on the agent's "Follow-ups" tab (due today / overdue) and on the manager dashboard.
 
 > Meta/Google need a public HTTPS URL – use your deployed API or a tunnel while testing.
@@ -141,6 +143,7 @@ Duplicate-lead detection across campaigns · AI call summaries + sentiment from 
 ## Status / not yet done
 
 - Backend: 13 automated tests pass (intake, access control, S3 flow with S3 mocked). **Not tested against real S3, Meta or Google.**
+- Meta lead pull (`leads/meta_sync.py`): tested with Meta's Graph API faked (paging, resume, de-duplication, errors, permissions). **Not yet run against a real page**; check the first real pull's counts against Ads Manager.
 - Web: TypeScript type-check passes; `vite build`/browser run not verified here.
 - Mobile: Flutter 3.50 installed (`C:\Users\Harsha\dev\flutter`), `flutter pub get` succeeds and `flutter analyze` reports **no errors** (only a Flutter deprecation notice about `material.dart`). **Not yet built into an APK or run on a phone/emulator** (needs the Android SDK).
 - Next up: push notifications for new-lead/follow-up alerts, 2FA for admins, Meta token refresh handling, recording transcription/search.

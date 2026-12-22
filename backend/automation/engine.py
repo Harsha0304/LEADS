@@ -130,4 +130,12 @@ def run_cycle(now=None, mark=True) -> dict:
             except Exception as e:
                 log.warning("nudge failed for %s: %s", lead.pk, e)
             Lead.objects.filter(pk=lead.pk).update(nudged_at=now)
+
+    # 5. Meta Lead Ads pull: catches leads the webhook missed and brings in history (short when run from a poll)
+    try:
+        from leads import meta_sync
+        r = meta_sync.maybe_sync(budget=45 if mark else 8)
+        stats["meta_pulled"] = (r or {}).get("created", 0)
+    except Exception:
+        log.exception("Meta sync failed")
     return stats
