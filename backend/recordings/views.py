@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import APIException, PermissionDenied
-from rest_framework import serializers, status, viewsets
+from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
@@ -63,9 +63,9 @@ class RecordingSerializer(serializers.ModelSerializer):
                   "started_at", "direction", "consent_announced", "source", "status", "created_at"]
 
 
-class RecordingViewSet(viewsets.ReadOnlyModelViewSet):
-    """No update/delete endpoints on purpose: recordings are evidence.
-    Retention/expiry is handled by S3 lifecycle + Object Lock, not by the app."""
+class RecordingViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
+    """No update endpoint on purpose: recordings are evidence. Only an admin can delete one (records.delete).
+    Retention/expiry is otherwise handled by S3 lifecycle + Object Lock, not by the app."""
 
     serializer_class = RecordingSerializer
     filterset_fields = ["lead", "agent"]
@@ -75,6 +75,16 @@ class RecordingViewSet(viewsets.ReadOnlyModelViewSet):
         qs = Recording.objects.filter(status=Recording.Status.UPLOADED).select_related("agent", "lead")
         u = self.request.user
         return qs if u.can("recordings.view_all") else qs.filter(lead__assigned_to=u)
+
+    def destroy(self, request, *args, **kwargs):
+        if not request.user.can("records.delete"):
+            raise PermissionDenied("Only an admin can delete recordings")
+        rec = self.get_object()
+        from leads.erase import delete_recordings
+        info = {"lead": rec.lead_id, "agent": rec.agent.name, "started_at": rec.started_at.isoformat(), "s3_key": rec.s3_key}
+        removed = delete_recordings(Recording.objects.filter(pk=rec.pk))
+        audit.log(request, "recording.deleted", rec, **info, file_kept=bool(removed["files_kept"]))
+        return Response({"deleted": True, "file_deleted": not removed["files_kept"]})
 
     @action(detail=False, methods=["post"])
     def init(self, request):

@@ -18,7 +18,7 @@ from accounts.permissions import Perm
 from automation import notify as nt
 from core import audit
 
-from . import importer
+from . import erase, importer
 from .models import Activity, FollowUp, Lead, LeadSource, normalize_phone
 from .privacy import policy
 from .services import assign_lead, change_status, claim_lead, ingest_lead, open_duplicate, touch_contact
@@ -125,7 +125,7 @@ class LeadViewSet(viewsets.ModelViewSet):
     filterset_fields = ["status", "assigned_to", "source"]
     search_fields = ["name", "phone", "email", "city", "campaign"]
     ordering_fields = ["created_at", "next_followup_at", "updated_at"]
-    http_method_names = ["get", "post", "patch", "head", "options"]  # no delete: leads are evidence
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]  # delete: admins only, see destroy()
 
     def get_queryset(self):
         qs = Lead.objects.select_related("assigned_to", "source")
@@ -143,6 +143,17 @@ class LeadViewSet(viewsets.ModelViewSet):
         if not u.can("leads.view_all") and lead.assigned_to_id != u.id and self.action not in ("retrieve", "claim"):
             raise PermissionDenied("Claim this lead first")
         return lead
+
+    def destroy(self, request, *args, **kwargs):
+        """Permanently delete a lead with its calls, recordings, messages and history. Admins only."""
+        if not request.user.can("records.delete"):
+            raise PermissionDenied("Only an admin can delete leads")
+        lead = self.get_object()
+        name, phone, pk = lead.name, lead.phone, lead.pk
+        removed = erase.delete_lead(lead)
+        lead.pk = pk  # for the audit entry
+        audit.log(request, "lead.deleted", lead, name=name, phone=phone, removed=removed)
+        return Response({"deleted": True, **removed})
 
     def create(self, request, *args, **kwargs):
         """Add a lead by hand (walk-in, phone enquiry, referral...). Goes through the same intake as the ad forms,

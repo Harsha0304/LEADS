@@ -31,11 +31,12 @@ PERMISSIONS = {
     "settings.manage":     ("Administration", "Change automations, templates, incentives", "web"),
     "integrations.manage": ("Administration", "Connect WhatsApp, S3, Meta, Google", "web"),
     "audit.view":          ("Administration", "View the audit log", "web"),
+    "records.delete":      ("Administration", "Delete leads and call recordings (permanent)", "web"),
     "roles.manage":        ("Administration", "Edit roles and access", "web"),
 }
 
 ROLES = ["admin", "manager", "agent"]
-ADMIN_ONLY = {"roles.manage", "integrations.manage"}  # can never be granted to other roles
+ADMIN_ONLY = {"roles.manage", "integrations.manage", "records.delete"}  # can never be granted to other roles
 
 _AGENT = {"access.web", "access.app", "leads.claim", "pipeline.board", "calls.office_line", "calls.sim_record", "whatsapp.send", "whatsapp.personal",
           "documents.share", "leaderboard.view"}

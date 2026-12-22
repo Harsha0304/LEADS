@@ -1,9 +1,12 @@
 """All S3 access lives here. Bucket is private; clients only ever get short-lived presigned URLs."""
+import logging
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError, ConnectTimeoutError, EndpointConnectionError, NoCredentialsError, ParamValidationError, ReadTimeoutError
 from django.conf import settings
 from core.dynamic import conf
+
+log = logging.getLogger(__name__)
 
 _client = None
 _sig = None
@@ -87,6 +90,19 @@ def presign_upload(key: str, content_type: str, max_bytes: int | None = None):
 
 def head(key: str):
     return s3().head_object(Bucket=conf.S3_BUCKET, Key=key)
+
+
+def delete(key: str) -> bool:
+    """Remove one recording file. False when S3 is not connected or refuses (the app's AWS user often has no
+    s3:DeleteObject, and Object Lock keeps locked files); the caller still removes the app's entry."""
+    if not key or not configured():
+        return False
+    try:
+        s3().delete_object(Bucket=conf.S3_BUCKET, Key=key)
+        return True
+    except Exception as e:  # noqa: BLE001 - any S3 failure means "file kept", never a failed delete in the app
+        log.warning("could not delete recording file: %s", e.__class__.__name__)
+        return False
 
 
 def presign_download(key: str, content_type: str, filename: str = "", expires: int | None = None):

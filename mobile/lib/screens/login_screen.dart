@@ -36,7 +36,7 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Text('CS Promoters', style: Theme.of(context).textTheme.headlineSmall),
+                Text('CS Leads Management', style: Theme.of(context).textTheme.headlineSmall),
                 const SizedBox(height: 24),
                 TextField(controller: _email, keyboardType: TextInputType.emailAddress, autofillHints: const [AutofillHints.username], decoration: const InputDecoration(labelText: 'Email')),
                 TextField(controller: _pwd, obscureText: true, autofillHints: const [AutofillHints.password], decoration: const InputDecoration(labelText: 'Password')),

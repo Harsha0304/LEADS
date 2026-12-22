@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
-import { Trophy } from "lucide-react";
-import { Modal } from "./ui";
+import { Trash2, Trophy } from "lucide-react";
+import { api } from "./api";
+import { Modal, useToast } from "./ui";
 
 export const inr = (n: number) => "₹" + Math.round(n).toLocaleString("en-IN");
 export const inrShort = (n: number) => (n >= 1e7 ? `₹${(n / 1e7).toFixed(2)} Cr` : n >= 1e5 ? `₹${(n / 1e5).toFixed(1)} L` : inr(n));
@@ -19,4 +20,20 @@ export function DealModal({ onConfirm, onClose }: { onConfirm: (value: string) =
       </form>
     </Modal>
   );
+}
+
+/** Admin-only: permanently delete one call recording (the server refuses everyone else too). */
+export function DeleteRecordingButton({ id, onDone }: { id: string; onDone: () => void }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  async function go() {
+    if (!confirm("Delete this call recording permanently?\n\nIt will be removed from the call library and the lead. This cannot be undone.")) return;
+    setBusy(true);
+    try {
+      const r = await api<{ file_deleted: boolean }>(`/recordings/${id}/`, { method: "DELETE" });
+      toast(r.file_deleted ? "Recording deleted" : "Recording deleted from the app. The audio file stays in storage (the storage keys cannot delete files).");
+      onDone();
+    } catch (x: any) { toast(x.message, "err"); setBusy(false); }
+  }
+  return <button className="btn ghost sm" style={{ color: "var(--bad)" }} disabled={busy} aria-label="Delete recording" title="Delete recording" onClick={go}><Trash2 size={14} /></button>;
 }
