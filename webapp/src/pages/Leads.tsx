@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ChevronLeft, ChevronRight, KanbanSquare, List, Plus, Search, Undo2, Upload, UserCog, Users, X, CalendarClock } from "lucide-react";
-import { api, can, STATUSES, upload, User } from "../api";
+import { ChevronLeft, ChevronRight, Download, KanbanSquare, List, Plus, Search, Undo2, Upload, UserCog, Users, X, CalendarClock } from "lucide-react";
+import { api, can, download, STATUSES, upload, User } from "../api";
 import { DealModal } from "../components";
 import { FU_KINDS, Project, Source, toLocalInput } from "../Sales";
 import { Avatar, Empty, Modal, SkelRows, SourceTag, StatusBadge, fmtDateTime, isOverdue, timeAgo, useFetch, useToast } from "../ui";
@@ -205,10 +205,18 @@ export default function Leads({ user }: { user: User }) {
     } catch (e: any) { toast(e.message, "err"); }
     finally { setSaving(false); }
   }
+  /** Everything that matches the current filters, on every page (not just the rows on screen). */
+  async function runExport() {
+    setExporting(true);
+    try { await download(`/leads/export/?${filterQuery()}`, `leads-${toLocalInput(new Date()).slice(0, 10)}.csv`); toast(`${count} lead${count === 1 ? "" : "s"} exported`); }
+    catch (e: any) { toast(e.message, "err"); }
+    finally { setExporting(false); }
+  }
   const targetName = agents.find((a) => String(a.id) === target)?.name ?? "";
 
   const set = (k: string, v: string) => { const n = new URLSearchParams(sp); v ? n.set(k, v) : n.delete(k); if (k !== "page") n.delete("page"); setSp(n); };
 
+  const [exporting, setExporting] = useState(false);
   const [dealFor, setDealFor] = useState<number | null>(null);
   async function doMove(id: number, to: string, deal_value?: string) {
     const prev = rows;
@@ -231,6 +239,7 @@ export default function Leads({ user }: { user: User }) {
             {canBoard && <button className={view === "board" ? "on" : ""} onClick={() => set("view", "board")}><KanbanSquare size={15} /> Board</button>}
           </div>
           {can(user, "leads.import") && <button className="btn secondary" onClick={() => setImporting(true)}><Upload size={16} /> Import</button>}
+          {can(user, "leads.export") && <button className="btn secondary" disabled={exporting || loading || !count} onClick={runExport} title={filtered ? "Download the leads that match your filters as a CSV file" : "Download all leads as a CSV file"}><Download size={16} /> {exporting ? "Exporting…" : "Export"}</button>}
           <button className="btn" onClick={() => setAdding(true)}><Plus size={16} /> Add lead</button>
         </div>
       </div>

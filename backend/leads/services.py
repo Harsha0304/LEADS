@@ -2,7 +2,6 @@ import logging
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
-from django.db.models import Count, Q
 from django.utils import timezone
 
 from accounts.models import User
@@ -10,16 +9,6 @@ from accounts.models import User
 from .models import Activity, ExternalRef, Lead, LeadSource, normalize_phone
 
 log = logging.getLogger(__name__)
-
-
-def pick_agent():
-    """Least-loaded assignment: active agent with the fewest open leads (fair, self-balancing)."""
-    return (
-        User.objects.filter(role=User.Role.AGENT, is_active=True)
-        .annotate(open_leads=Count("leads", filter=~Q(leads__status__in=Lead.CLOSED)))
-        .order_by("open_leads", "id")
-        .first()
-    )
 
 
 def assign_lead(lead: Lead, agent: User | None, by=None, note: str | None = None):
@@ -85,16 +74,14 @@ def ingest_lead(*, source: LeadSource | None, name="", phone="", email="", city=
                 interest="", message="", campaign="", external_id=None, raw=None, project=None,
                 assign_to: User | None = None, actor: User | None = None, notify: bool = True):
     """Create a lead (or attach a repeat enquiry to the existing open one). Returns (lead, created).
+    A new lead has no owner until an agent claims it or a manager assigns it; nothing is assigned automatically.
 
     assign_to: give the new lead straight to this person (an agent adding their own walk-in), skipping the pool.
     actor:     the staff member who typed it in (logged, and not alerted about their own lead).
     notify:    False for bulk imports, which send one summary instead of an alert per row."""
-    from automation.models import AutomationSettings
-
     phone = normalize_phone(phone)
     if not phone:
         raise ValueError("phone is required")
-    cfg = AutomationSettings.get()
     via = source.name if source else "unknown"
     with transaction.atomic():
         if external_id:
@@ -116,23 +103,15 @@ def ingest_lead(*, source: LeadSource | None, name="", phone="", email="", city=
                 from automation import notify as nt
                 nt.notify(User.objects.filter(pk=dup.assigned_to_id), "new_lead", f"{dup.name or 'Your lead'} enquired again", f"Via {via}", dup)
             return dup, False
-        agent = assign_to or (pick_agent() if cfg.assignment_mode == "auto" else None)
         lead = Lead.objects.create(
             name=name[:160], phone=phone, email=email[:254], city=city[:80], budget=budget[:80],
             interest=interest[:160], message=message, source=source, campaign=campaign[:160], project=project,
-            external_id=external_id, raw_payload=raw or {}, assigned_to=agent,
-            assigned_at=timezone.now() if agent else None,
+            external_id=external_id, raw_payload=raw or {}, assigned_to=assign_to,
+            assigned_at=timezone.now() if assign_to else None,
         )
         if actor:
             Activity.objects.create(lead=lead, user=actor, kind=Activity.Kind.SYSTEM, body=f"Lead added by {actor.name} (source: {via})")
-        if assign_to:
-            note = f"Assigned to {agent.name}"
-        elif agent:
-            note = f"Auto-assigned to {agent.name}"
-        elif cfg.assignment_mode == "claim":
-            note = "Waiting in the claim pool for an agent to take it"
-        else:
-            note = "No agent available; left unassigned"
+        note = f"Assigned to {assign_to.name}" if assign_to else "Waiting in the claim pool for an agent to take it"
         Activity.objects.create(lead=lead, user=actor if assign_to else None, kind=Activity.Kind.ASSIGN, body=note)
     if notify:
         try:  # never let a notification/WhatsApp problem lose a lead

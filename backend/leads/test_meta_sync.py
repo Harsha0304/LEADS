@@ -11,7 +11,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from accounts.models import User
-from automation.models import AutomationSettings, Notification
+from automation.models import Notification
 from leads import meta_sync
 from leads.models import Activity, ExternalRef, Lead, MetaSync
 
@@ -66,9 +66,6 @@ class Base(APITestCase):
     def setUp(self):
         self.a1, self.a2 = mk("a1@x.com"), mk("a2@x.com")
         self.mgr, self.admin = mk("m@x.com", "manager"), mk("ad@x.com", "admin")
-        cfg = AutomationSettings.get()
-        cfg.assignment_mode = "claim"
-        cfg.save()
 
     def run_sync(self, graph, **kw):
         with mock.patch("leads.meta_sync.requests.get", side_effect=graph.get), \

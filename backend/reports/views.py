@@ -1,23 +1,15 @@
-import csv
-
 from django.db.models import Count, Q, Sum
-from django.http import HttpResponse
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 
 from accounts.models import User
 from accounts.permissions import Perm
 from core import audit
+from core.csvfile import csv_response as _csv
 from leads.models import Activity, Lead
 from leads.privacy import policy
 
 from . import metrics as m
-
-
-def _safe(v):
-    """Neutralise spreadsheet formula injection in exported text."""
-    s = "" if v is None else str(v)
-    return "'" + s if s[:1] in ("=", "+", "-", "@") else s
 
 
 @api_view(["GET"])
@@ -115,16 +107,6 @@ def sources(request):
                  "visits": r["visits"], "won": r["won"], "revenue": float(r["revenue"] or 0),
                  "win_rate": round(100 * r["won"] / r["leads"], 1) if r["leads"] else 0} for r in rows]
     return Response({"from": d0, "to": d1, "sources": agg(["source__name"]), "campaigns": agg(["source__name", "campaign"])[:50]})
-
-
-def _csv(name, header, rows):
-    resp = HttpResponse(content_type="text/csv")
-    resp["Content-Disposition"] = f'attachment; filename="{name}"'
-    w = csv.writer(resp)
-    w.writerow(header)
-    for r in rows:
-        w.writerow([_safe(c) for c in r])
-    return resp
 
 
 @api_view(["GET"])

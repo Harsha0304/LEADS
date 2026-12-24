@@ -6,4 +6,7 @@ from .views import RecordingViewSet
 
 router = DefaultRouter()
 router.register("recordings", RecordingViewSet, basename="recording")
-urlpatterns = [path("leads/<int:pk>/call/", telephony_views.call_lead)] + router.urls
+urlpatterns = [
+    path("leads/<int:pk>/call/", telephony_views.call_lead),
+    path("leads/<int:pk>/dial/", telephony_views.dial_number),
+] + router.urls

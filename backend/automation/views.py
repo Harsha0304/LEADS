@@ -16,7 +16,7 @@ from .models import AutomationSettings, CampaignRule, IncentivePlan, Notificatio
 @api_view(["GET"])
 def notifications(request):
     from .engine import maybe_run_cycle
-    maybe_run_cycle()  # keeps reminders/timeouts running even without the separate worker (at most once a minute)
+    maybe_run_cycle()  # keeps reminders running even without the separate worker (at most once a minute)
     qs = Notification.objects.filter(user=request.user)
     after = request.query_params.get("after")
     unread = qs.filter(is_read=False).count()

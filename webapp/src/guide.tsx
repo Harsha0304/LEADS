@@ -44,7 +44,7 @@ export const FEATURES: Feature[] = [
     title: () => "New leads",
     what: (u) => (can(u, "leads.claim")
       ? "Fresh leads from Meta ads, Google ads and the website land here before anyone owns them. The first agent to press Claim gets the lead, so speed wins. A bell and a sound tell you the moment one arrives."
-      : "Leads nobody owns yet. In claim mode the fastest agent takes them; if nobody does within the set time they are assigned automatically (see Automation & setup)."),
+      : "Leads nobody owns yet. They wait here until an agent claims them or you assign them; nothing is assigned automatically, so check this page for leads that are waiting."),
     todo: (u) => (can(u, "leads.claim")
       ? ["Press Claim this lead, then call the customer straight away from the Android app.", "\"Too late\" means a colleague was faster. Try the next one.", "Keep the site open and allow notifications so you never miss a new lead."]
       : ["Open a lead and choose Reassign to give it to a specific agent.", "Or tick several on All leads and reassign them together."]),
@@ -58,7 +58,8 @@ export const FEATURES: Feature[] = [
     todo: (u) => (can(u, "leads.assign")
       ? ["Tick leads (or the top box for the whole page), choose an agent, press Reassign. Use \"Select all\" to move everything that matches your filters, even across pages.",
          "To move all of one agent's leads: filter by that agent, select all, then reassign.",
-         "Filter Unassigned to find leads waiting for an owner. Return to pool puts them back for agents to claim."]
+         "Filter Unassigned to find leads waiting for an owner. Return to pool puts them back for agents to claim.",
+         ...(can(u, "leads.export") ? ["Export downloads every lead that matches your filters as a CSV file (every export is logged)."] : [])]
       : ["Call the customer from the Android app, then open the lead here and write what they said under Save update.", "Change the status as the customer moves forward (Contacted, Interested, Site visit…).", "Use Add lead for walk-ins and phone enquiries that did not come from an ad."]),
   },
   {
@@ -116,8 +117,8 @@ export const FEATURES: Feature[] = [
   {
     id: "settings", icon: <Settings size={18} />, to: "/settings", show: P("settings.view"),
     title: () => "Automation & setup",
-    what: () => "How the system behaves by itself: how new leads are assigned, automatic WhatsApp welcome and nudge messages, reminders, response-time (SLA) targets, phone masking and the incentive plan.",
-    todo: (u) => ["Choose Claim pool (the fastest agent wins) or Auto-assign (the least busy agent).", "Add your approved WhatsApp templates here so chats and automations can use them.", can(u, "settings.manage") ? "Changes save instantly." : "You can view these settings; an admin changes them."],
+    what: () => "How the system behaves by itself: automatic WhatsApp welcome and nudge messages, reminders, response-time (SLA) targets, phone masking and the incentive plan.",
+    todo: (u) => ["Add your approved WhatsApp templates here so chats and automations can use them.", can(u, "settings.manage") ? "Changes save instantly." : "You can view these settings; an admin changes them."],
   },
   {
     id: "integrations", icon: <PlugZap size={18} />, to: "/integrations", show: P("integrations.manage"),

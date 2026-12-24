@@ -17,6 +17,7 @@ from accounts.models import User
 from accounts.permissions import Perm
 from automation import notify as nt
 from core import audit
+from core.csvfile import csv_response
 
 from . import erase, importer
 from .models import Activity, FollowUp, Lead, LeadSource, normalize_phone
@@ -110,6 +111,23 @@ def refresh_next_followup(lead):
     Lead.objects.filter(pk=lead.pk).update(next_followup_at=nxt.due_at if nxt else None)
 
 
+EXPORT_HEADER = ["Name", "Phone", "Email", "City", "Interest", "Budget", "Project", "Message", "Source", "Campaign", "Status",
+                 "Agent", "Received", "First contact", "Next follow-up", "Won on", "Deal value"]
+
+
+def _export_row(lead, pol):
+    def when(dt):
+        return timezone.localtime(dt).strftime("%Y-%m-%d %H:%M") if dt else ""
+
+    phone = pol.phone(lead.phone)
+    if not pol.masked and phone.startswith("+91") and len(phone) == 13:
+        phone = phone[3:]  # plain 10 digits: a leading + would be escaped, and Excel shows 12 digits as 9.19E+11
+    return [lead.name, phone, "" if pol.masked else lead.email, lead.city, lead.interest, lead.budget,
+            lead.project.name if lead.project_id else "", lead.message, lead.source.name if lead.source_id else "", lead.campaign,
+            lead.get_status_display(), lead.assigned_to.name if lead.assigned_to_id else "", when(lead.created_at),
+            when(lead.first_contact_at), when(lead.next_followup_at), when(lead.won_at), lead.deal_value]
+
+
 BULK_ASSIGN_MAX = 2000  # one request moves at most this many leads (keeps the transaction short)
 
 
@@ -188,6 +206,16 @@ class LeadViewSet(viewsets.ModelViewSet):
         audit.log(request, "lead.created_manually", lead, source=source.name)
         lead.refresh_from_db()
         return Response(LeadSerializer(lead, context={"request": request}).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=["get"], permission_classes=[Perm("leads.export")])
+    def export(self, request):
+        """Download leads as CSV. Takes the same ?status=&assigned_to=&search=&pool= as the list, so the file holds exactly
+        what is on screen, across all pages. Someone who cannot see phone numbers gets them masked here too."""
+        pol = policy(request)
+        leads = list(self.filter_queryset(self.get_queryset()).select_related("assigned_to", "source", "project"))
+        used = {k: v for k, v in request.query_params.items() if v and k in ("status", "assigned_to", "source", "search", "pool")}
+        audit.log(request, "lead.exported", count=len(leads), filters=used)
+        return csv_response(f"leads-{timezone.localdate()}.csv", EXPORT_HEADER, (_export_row(x, pol) for x in leads), bom=True)
 
     @action(detail=False, methods=["post"], url_path="import", permission_classes=[Perm("leads.import")])
     def import_csv(self, request):

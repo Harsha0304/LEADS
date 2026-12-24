@@ -11,6 +11,7 @@ PERMISSIONS = {
     "leads.assign":        ("Leads", "Assign / reassign leads", "web"),
     "leads.view_phone":    ("Leads", "See full customer phone numbers", "both"),
     "leads.import":        ("Leads", "Import leads from a CSV (Facebook / Google / sheets)", "web"),
+    "leads.export":        ("Leads", "Export leads to CSV", "web"),
     "pipeline.board":      ("Leads", "Pipeline board (drag & drop)", "web"),
     "calls.office_line":   ("Calling", "Call through the office line (recorded)", "app"),
     "calls.sim_record":    ("Calling", "Record SIM calls from the app", "app"),
@@ -41,7 +42,7 @@ ADMIN_ONLY = {"roles.manage", "integrations.manage", "records.delete"}  # can ne
 _AGENT = {"access.web", "access.app", "leads.claim", "pipeline.board", "calls.office_line", "calls.sim_record", "whatsapp.send", "whatsapp.personal",
           "documents.share", "leaderboard.view"}
 _MANAGER = (_AGENT - {"leads.claim"}) | {"leads.view_all", "leads.assign", "leads.view_phone", "recordings.view_all", "whatsapp.view_all", "reports.view",
-                     "reports.export", "attendance.view", "settings.view", "leads.import", "projects.manage"}
+                     "reports.export", "attendance.view", "settings.view", "leads.import", "leads.export", "projects.manage"}
 DEFAULTS = {"admin": set(PERMISSIONS), "manager": _MANAGER, "agent": _AGENT}
 
 _cache = {"at": 0.0, "map": {}}

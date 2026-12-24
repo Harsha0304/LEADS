@@ -6,6 +6,7 @@ from rest_framework.test import APITestCase
 
 from accounts.models import User
 from core import integrations
+from core.models import AuditLog
 from leads.models import Activity, Lead
 from recordings.models import CallLog, Recording
 
@@ -178,3 +179,41 @@ class CallsOnlyFromTheAppTests(APITestCase):
             r = self.client.post(f"/api/leads/{self.lead.id}/call/", headers={"X-Client": "app"})
         self.assertEqual(r.status_code, 202)
         self.assertEqual(CallLog.objects.count(), 1)
+
+
+class SimDialTests(APITestCase):
+    """The app shows agents a masked number, so the dialer has to get the real one from /dial/."""
+
+    APP = {"HTTP_X_CLIENT": "app"}
+
+    def setUp(self):
+        self.a1, self.a2, self.mgr = mk("a1@x.com"), mk("a2@x.com"), mk("m@x.com", "manager")
+        self.lead = Lead.objects.create(phone="+919876543210", assigned_to=self.a1)
+        self.url = f"/api/leads/{self.lead.id}/dial/"
+
+    def dial(self, user, **headers):
+        self.client.force_authenticate(user)
+        return self.client.post(self.url, **headers)
+
+    def test_agent_dials_the_full_number_while_the_lead_stays_masked(self):
+        r = self.dial(self.a1, **self.APP)
+        self.assertEqual((r.status_code, r.json()), (200, {"phone": "+919876543210"}))
+        self.assertNotIn("9876543210", self.client.get(f"/api/leads/{self.lead.id}/").content.decode())
+        log = AuditLog.objects.get(action="call.sim_dialed")
+        self.assertEqual((log.user, log.object_id), (self.a1, str(self.lead.id)))
+
+    def test_manager_can_dial_any_lead(self):
+        self.assertEqual(self.dial(self.mgr, **self.APP).json()["phone"], "+919876543210")
+
+    def test_other_agents_and_pool_leads_are_refused(self):
+        self.assertEqual(self.dial(self.a2, **self.APP).status_code, 404)
+        Lead.objects.update(assigned_to=None)
+        self.assertEqual(self.dial(self.a1, **self.APP).status_code, 404)
+        self.assertFalse(AuditLog.objects.filter(action="call.sim_dialed").exists())
+
+    def test_the_website_and_roles_without_sim_calls_are_refused(self):
+        self.assertEqual(self.dial(self.a1).status_code, 403)
+        with mock.patch.object(User, "can", return_value=False):
+            self.assertEqual(self.dial(self.a1, **self.APP).status_code, 403)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.client.post(self.url, **self.APP).status_code, 401)

@@ -73,7 +73,14 @@ class _LeadScreenState extends State<LeadScreen> {
     await Permission.phone.request();
     await Permission.notification.request();
     if (!mic.isGranted) return _snack('Microphone permission is required');
-    final started = await _recorder.start(leadId: widget.leadId, phone: _lead!['phone'], consentAnnounced: true);
+    // _lead['phone'] is masked for agents (+91••••••3210), so it must never be dialled: ask the server for the real one.
+    final String phone;
+    try {
+      phone = '${(await Api.instance.post('/leads/${widget.leadId}/dial/'))['phone']}';
+    } catch (e) {
+      return _snack('$e');
+    }
+    final started = await _recorder.start(leadId: widget.leadId, phone: phone, consentAnnounced: true);
     if (!started) return _snack('Could not start recording');
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
     setState(() {});

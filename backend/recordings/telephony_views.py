@@ -10,7 +10,7 @@ from rest_framework.decorators import api_view, authentication_classes, permissi
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from rest_framework.throttling import AnonRateThrottle
+from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
 
 from core import audit
 from leads.models import Activity, Lead
@@ -51,6 +51,28 @@ def call_lead(request, pk):
     touch_contact(lead, u)
     audit.log(request, "call.started", lead, sid=sid)
     return Response({"ok": True, "detail": "Your phone will ring shortly; answer to be connected."}, status=202)
+
+
+class DialThrottle(UserRateThrottle):
+    scope = "dial"  # nobody places this many calls a minute; stops a script from harvesting numbers
+
+
+@api_view(["POST"])
+@throttle_classes([DialThrottle, UserRateThrottle])
+def dial_number(request, pk):
+    """Agent taps 'Call from SIM' in the Android app: hands over the real number for the phone's dialer.
+    Everything else the agent receives has the number masked, so this is only given for a lead they own, one at a
+    time, and every request is audit-logged."""
+    if request.headers.get("X-Client", "").lower() != "app":
+        return Response({"detail": "Calls can only be started from the Android app."}, status=403)
+    u = request.user
+    if not u.can("calls.sim_record"):
+        return Response({"detail": "Your role cannot call from the SIM"}, status=403)
+    lead = Lead.objects.filter(pk=pk).first()
+    if not lead or not (u.can("leads.view_all") or lead.assigned_to_id == u.id):
+        return Response({"detail": "This lead is not assigned to you"}, status=404)
+    audit.log(request, "call.sim_dialed", lead)
+    return Response({"phone": lead.phone})
 
 
 class TelephonyThrottle(IntakeThrottle):

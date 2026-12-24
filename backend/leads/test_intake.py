@@ -21,9 +21,6 @@ class Base(APITestCase):
     def setUp(self):
         self.a1, self.a2 = mk("a1@x.com"), mk("a2@x.com")
         self.mgr, self.admin = mk("m@x.com", "manager"), mk("ad@x.com", "admin")
-        s = AutomationSettings.get()
-        s.assignment_mode = "claim"
-        s.save()
 
 
 class SourceTests(Base):

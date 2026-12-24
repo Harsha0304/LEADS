@@ -26,10 +26,6 @@ class IntakeTests(APITestCase):
     def setUp(self):
         self.a1, self.a2 = mk("a1@x.com"), mk("a2@x.com")
         self.src = LeadSource.objects.create(name="LP", kind="website")
-        from automation.models import AutomationSettings
-        cfg = AutomationSettings.get()
-        cfg.assignment_mode = "auto"
-        cfg.save()
 
     def post_site(self, phone, token=None):
         return self.client.post("/webhooks/website/", {"name": "Ravi", "phone": phone},
@@ -39,10 +35,10 @@ class IntakeTests(APITestCase):
         self.assertEqual(self.post_site("9876543210", token="wrong").status_code, 403)
         self.assertEqual(Lead.objects.count(), 0)
 
-    def test_round_robin_balances_and_dedupes(self):
+    def test_new_leads_stay_unassigned_and_dedupe(self):
         self.post_site("9876543210")
         self.post_site("9876543211")
-        self.assertEqual(sorted(Lead.objects.values_list("assigned_to", flat=True)), sorted([self.a1.id, self.a2.id]))
+        self.assertEqual(list(Lead.objects.values_list("assigned_to", flat=True)), [None, None])
         self.post_site("+91 98765 43210")  # repeat enquiry
         self.assertEqual(Lead.objects.count(), 2)
 

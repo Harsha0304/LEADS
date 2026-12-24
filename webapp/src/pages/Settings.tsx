@@ -3,7 +3,7 @@ import { Check, Plus, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { Empty, SkelRows, fmtDateTime, timeAgo, useFetch, useToast } from "../ui";
 
-type Cfg = { assignment_mode: string; claim_timeout_minutes: number; welcome_enabled: boolean; welcome_template: number | null; nudge_enabled: boolean; nudge_after_days: number; nudge_template: number | null; sla_minutes: number; followup_reminders: boolean; mask_phone_for_agents: boolean; require_next_followup: boolean; last_cycle_at: string | null };
+type Cfg = { welcome_enabled: boolean; welcome_template: number | null; nudge_enabled: boolean; nudge_after_days: number; nudge_template: number | null; sla_minutes: number; followup_reminders: boolean; mask_phone_for_agents: boolean; require_next_followup: boolean; last_cycle_at: string | null };
 type Quick = { id: number; title: string; body: string; is_active: boolean };
 type Inc = { per_won: string; per_site_visit: string; percent_of_deal: string; bonus_wins_threshold: number; bonus_amount: string };
 type Tpl = { id: number; name: string; label: string; body: string; variables: string[]; purpose: string; language: string; is_active: boolean };
@@ -51,15 +51,12 @@ export default function SettingsPage({ isAdmin }: { isAdmin: boolean }) {
       <div className="settings-grid">
         <div className="stack">
           <div className="card card-pad">
-            <h3>Lead distribution</h3>
-            <Row title="How new leads are assigned" hint="Claim pool alerts everyone and the fastest agent wins. Auto-assign picks the least busy agent.">
-              <select disabled={ro} value={c.assignment_mode} onChange={(e) => upd({ assignment_mode: e.target.value })}><option value="claim">Claim pool (first come)</option><option value="auto">Auto-assign (least busy)</option></select>
-            </Row>
-            {c.assignment_mode === "claim" && <Row title="Auto-assign if nobody claims within" hint="Safety net so no lead is left waiting."><span className="row"><input disabled={ro} type="number" min={1} max={240} style={{ width: 80 }} value={c.claim_timeout_minutes} onChange={(e) => setC({ ...c, claim_timeout_minutes: Number(e.target.value) })} onBlur={() => upd({ claim_timeout_minutes: c.claim_timeout_minutes })} /> min</span></Row>}
+            <h3>Leads &amp; follow-ups</h3>
+            <p className="muted small" style={{ margin: "0 0 8px" }}>New leads wait under New leads until an agent claims one or a manager assigns it.</p>
             <Row title="First-contact deadline (SLA)" hint="Agent and managers are alerted if the customer isn't contacted in time."><span className="row"><input disabled={ro} type="number" min={1} max={1440} style={{ width: 80 }} value={c.sla_minutes} onChange={(e) => setC({ ...c, sla_minutes: Number(e.target.value) })} onBlur={() => upd({ sla_minutes: c.sla_minutes })} /> min</span></Row>
             <Row title="Follow-up reminders" hint="Alert the agent 15 minutes before and again when a follow-up is due."><Switch disabled={ro} on={c.followup_reminders} set={(v) => upd({ followup_reminders: v })} /></Row>
             <Row title="Always book the next follow-up" hint="An agent closing a follow-up on an open lead must schedule the next one, so no lead goes cold."><Switch disabled={ro} on={c.require_next_followup} set={(v) => upd({ require_next_followup: v })} /></Row>
-            <p className="muted small" style={{ margin: "8px 0 0" }}>Reminders and timeouts last ran: {c.last_cycle_at ? <b title={fmtDateTime(c.last_cycle_at)}>{timeAgo(c.last_cycle_at)}</b> : <b style={{ color: "var(--warn)" }}>never</b>}. They run every minute while anyone has the app open.</p>
+            <p className="muted small" style={{ margin: "8px 0 0" }}>Reminders last ran: {c.last_cycle_at ? <b title={fmtDateTime(c.last_cycle_at)}>{timeAgo(c.last_cycle_at)}</b> : <b style={{ color: "var(--warn)" }}>never</b>}. They run every minute while anyone has the app open.</p>
           </div>
 
           <div className="card card-pad">
@@ -85,7 +82,7 @@ export default function SettingsPage({ isAdmin }: { isAdmin: boolean }) {
 
           <div className="card card-pad">
             <h3>Security &amp; fraud control</h3>
-            <Row title="Hide customer phone numbers from agents" hint="Agents call and WhatsApp through the company lines only, so numbers can't be copied to personal phones."><Switch disabled={ro} on={c.mask_phone_for_agents} set={(v) => upd({ mask_phone_for_agents: v })} /></Row>
+            <Row title="Hide customer phone numbers from agents" hint="Agents see +91••••••3210 everywhere in the app and on the website. The full number appears only in their phone's dialer or WhatsApp when they contact a customer from their own phone."><Switch disabled={ro} on={c.mask_phone_for_agents} set={(v) => upd({ mask_phone_for_agents: v })} /></Row>
           </div>
 
           <div className="card card-pad">

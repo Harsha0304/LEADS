@@ -7,7 +7,6 @@ from django.db.models import Q
 from django.utils import timezone
 
 from leads.models import Activity, FollowUp, Lead
-from leads.services import assign_lead, pick_agent
 from whatsapp import client as wa_client
 from whatsapp import services as wa
 
@@ -56,7 +55,7 @@ CYCLE_EVERY = timedelta(seconds=55)
 
 def maybe_run_cycle(now=None) -> bool:
     """Run the automations if nobody has in the last minute. Called from the notification poll every open browser
-    and phone makes, so reminders and claim timeouts keep working even when the separate worker process is not
+    and phone makes, so reminders keep working even when the separate worker process is not
     running. The conditional UPDATE lets exactly one request (across all gunicorn workers) win each minute."""
     now = now or timezone.now()
     AutomationSettings.get()
@@ -76,20 +75,9 @@ def run_cycle(now=None, mark=True) -> dict:
     cfg = AutomationSettings.get()
     if mark:
         AutomationSettings.objects.filter(pk=1).update(last_cycle_at=now)
-    stats = {"claim_timeouts": 0, "sla_alerts": 0, "followup_reminders": 0, "nudges": 0}
+    stats = {"sla_alerts": 0, "followup_reminders": 0, "nudges": 0}
 
-    # 1. Unclaimed leads past the timeout get auto-assigned to the least busy agent
-    if cfg.assignment_mode == "claim":
-        cutoff = now - timedelta(minutes=cfg.claim_timeout_minutes)
-        for lead in Lead.objects.filter(assigned_to__isnull=True, created_at__lt=cutoff).exclude(status__in=Lead.CLOSED):
-            agent = pick_agent()
-            if not agent:
-                continue
-            assign_lead(lead, agent, note=f"Nobody claimed it in {cfg.claim_timeout_minutes} min; auto-assigned to {agent.name}")
-            nt.notify([agent], "new_lead", f"Lead assigned to you: {lead.name or lead.phone}", "Unclaimed lead auto-assigned", lead)
-            stats["claim_timeouts"] += 1
-
-    # 2. SLA: owner hasn't made first contact in time → alert the agent and the managers (once per lead)
+    # 1. SLA: owner hasn't made first contact in time → alert the agent and the managers (once per lead)
     sla_cut = now - timedelta(minutes=cfg.sla_minutes)
     for lead in Lead.objects.filter(assigned_to__isnull=False, first_contact_at__isnull=True, assigned_at__lt=sla_cut) \
             .exclude(status__in=Lead.CLOSED).select_related("assigned_to"):
@@ -100,7 +88,7 @@ def run_cycle(now=None, mark=True) -> dict:
         nt.notify(nt.active_managers(), "sla", f"SLA breach: {lead.assigned_to.name}", txt, lead)
         stats["sla_alerts"] += 1
 
-    # 3. Follow-up reminders: a heads-up 15 minutes before, then again at the due time
+    # 2. Follow-up reminders: a heads-up 15 minutes before, then again at the due time
     if cfg.followup_reminders:
         soon = now + EARLY_REMINDER
         for fu in FollowUp.objects.filter(done=False, early_reminded_at__isnull=True, reminded_at__isnull=True,
@@ -116,7 +104,7 @@ def run_cycle(now=None, mark=True) -> dict:
             FollowUp.objects.filter(pk=fu.pk).update(reminded_at=now)
             stats["followup_reminders"] += 1
 
-    # 4. Stale-lead WhatsApp nudge (once per lead, only if the customer has not been in touch recently)
+    # 3. Stale-lead WhatsApp nudge (once per lead, only if the customer has not been in touch recently)
     if cfg.nudge_enabled and cfg.nudge_template and cfg.nudge_template.is_active and wa_client.configured():
         cutoff = now - timedelta(days=cfg.nudge_after_days)
         for lead in Lead.objects.filter(status__in=["new", "contacted", "unreachable"], nudged_at__isnull=True,
@@ -131,7 +119,7 @@ def run_cycle(now=None, mark=True) -> dict:
                 log.warning("nudge failed for %s: %s", lead.pk, e)
             Lead.objects.filter(pk=lead.pk).update(nudged_at=now)
 
-    # 5. Meta Lead Ads pull: catches leads the webhook missed and brings in history (short when run from a poll)
+    # 4. Meta Lead Ads pull: catches leads the webhook missed and brings in history (short when run from a poll)
     try:
         from leads import meta_sync
         r = meta_sync.maybe_sync(budget=45 if mark else 8)

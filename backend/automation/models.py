@@ -3,14 +3,7 @@ from django.db import models
 
 
 class AutomationSettings(models.Model):
-    """Single row (pk=1) controlling how leads are distributed and what is automated."""
-
-    class Mode(models.TextChoices):
-        AUTO = "auto", "Auto-assign (least busy agent)"
-        CLAIM = "claim", "Claim pool (first agent to take it)"
-
-    assignment_mode = models.CharField(max_length=6, choices=Mode.choices, default=Mode.CLAIM)
-    claim_timeout_minutes = models.PositiveIntegerField(default=10, help_text="Unclaimed leads are auto-assigned after this")
+    """Single row (pk=1) controlling what is automated."""
 
     welcome_enabled = models.BooleanField(default=False)
     welcome_template = models.ForeignKey("whatsapp.WhatsAppTemplate", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")

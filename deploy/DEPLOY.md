@@ -19,7 +19,7 @@ One container serves the website and the API on the same domain (no CORS needed)
 WhatsApp / S3 / Meta / Exotel are NOT env vars: set them in the site under Admin > Integrations.
 
 ## Second process (automations)
-Run the same image with command `python manage.py run_automations --loop` (claim timeouts, follow-up reminders, nudges).
+Run the same image with command `python manage.py run_automations --loop` (first-contact alerts, follow-up reminders, nudges).
 
 ## After it is up
 Open https://leadscs.bizentrix.com, sign in with ADMIN_EMAIL, go to Integrations, set "Public https address" to the same URL.

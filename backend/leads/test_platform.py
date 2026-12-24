@@ -1,5 +1,7 @@
+import csv
 import hashlib
 import hmac
+import io
 import json
 from datetime import timedelta
 from decimal import Decimal
@@ -25,9 +27,6 @@ class ClaimAndPrivacyTests(APITestCase):
     def setUp(self):
         self.a1, self.a2, self.mgr = mk("a1@x.com"), mk("a2@x.com"), mk("m@x.com", "manager")
         self.src = LeadSource.objects.create(name="LP", kind="website")
-        s = AutomationSettings.get()
-        s.assignment_mode = "claim"
-        s.save()
 
     def test_claim_pool_first_come_first_served(self):
         lead, _ = ingest_lead(source=self.src, name="Ravi", phone="9876543210")
@@ -74,22 +73,16 @@ class AutomationTests(APITestCase):
     def setUp(self):
         self.a1, self.mgr = mk("a1@x.com"), mk("m@x.com", "manager")
         self.src = LeadSource.objects.create(name="Meta Lead Ads", kind="meta")
-        cfg = AutomationSettings.get()
-        cfg.assignment_mode = "auto"
-        cfg.save()
 
-    def test_claim_timeout_auto_assigns(self):
-        s = AutomationSettings.get()
-        s.assignment_mode, s.claim_timeout_minutes = "claim", 10
-        s.save()
+    def test_unclaimed_leads_are_never_assigned_automatically(self):
         lead, _ = ingest_lead(source=self.src, name="R", phone="9876543210")
-        Lead.objects.filter(pk=lead.pk).update(created_at=timezone.now() - timedelta(minutes=11))
-        self.assertEqual(engine.run_cycle()["claim_timeouts"], 1)
+        Lead.objects.filter(pk=lead.pk).update(created_at=timezone.now() - timedelta(days=3))
+        engine.run_cycle()
         lead.refresh_from_db()
-        self.assertEqual(lead.assigned_to, self.a1)
+        self.assertIsNone(lead.assigned_to)
 
     def test_sla_alert_once(self):
-        lead, _ = ingest_lead(source=self.src, name="R", phone="9876543210")
+        lead, _ = ingest_lead(source=self.src, name="R", phone="9876543210", assign_to=self.a1)
         Lead.objects.filter(pk=lead.pk).update(assigned_at=timezone.now() - timedelta(minutes=30))
         self.assertEqual(engine.run_cycle()["sla_alerts"], 1)
         self.assertEqual(engine.run_cycle()["sla_alerts"], 0)
@@ -116,6 +109,49 @@ class AutomationTests(APITestCase):
         FollowUp.objects.create(lead=lead, agent=self.a1, due_at=timezone.now() - timedelta(minutes=1))
         self.assertEqual(engine.run_cycle()["followup_reminders"], 1)
         self.assertEqual(engine.run_cycle()["followup_reminders"], 0)
+
+
+class LeadExportTests(APITestCase):
+    URL = "/api/leads/export/"
+
+    def setUp(self):
+        self.a1, self.a2, self.mgr = mk("a1@x.com"), mk("a2@x.com"), mk("m@x.com", "manager")
+        src = LeadSource.objects.create(name="LP", kind="website")
+        Lead.objects.create(name="ரவி", phone="+919876543210", email="r@x.com", source=src, assigned_to=self.a1, status="won", deal_value=100)
+        Lead.objects.create(name="=1+1", phone="+14155550100", assigned_to=self.a2)
+        Lead.objects.create(name="Pool", phone="+919000000003")
+
+    def rows(self, user, query=""):
+        self.client.force_authenticate(user)
+        r = self.client.get(self.URL + query)
+        self.assertEqual(r.status_code, 200)
+        return list(csv.DictReader(io.StringIO(r.content.decode("utf-8-sig"))))
+
+    def test_manager_gets_every_lead_with_numbers_and_it_is_logged(self):
+        rows = {r["Name"]: r for r in self.rows(self.mgr)}
+        self.assertEqual(set(rows), {"ரவி", "'=1+1", "Pool"})  # formulas are neutralised
+        self.assertEqual((rows["ரவி"]["Phone"], rows["ரவி"]["Agent"], rows["ரவி"]["Status"]), ("9876543210", "a1", "Won"))
+        self.assertEqual(rows["'=1+1"]["Phone"], "'+14155550100")
+        from core.models import AuditLog
+        self.assertEqual(AuditLog.objects.get(action="lead.exported").meta["count"], 3)
+
+    def test_uses_the_same_filters_as_the_list(self):
+        self.assertEqual([r["Name"] for r in self.rows(self.mgr, "?status=won")], ["ரவி"])
+        self.assertEqual([r["Name"] for r in self.rows(self.mgr, "?pool=1")], ["Pool"])
+        self.assertEqual([r["Name"] for r in self.rows(self.mgr, f"?assigned_to={self.a2.id}")], ["'=1+1"])
+        self.assertEqual([r["Name"] for r in self.rows(self.mgr, "?search=98765")], ["ரவி"])
+
+    def test_agents_need_the_permission_and_then_get_only_their_leads_masked(self):
+        self.client.force_authenticate(self.a1)
+        self.assertEqual(self.client.get(self.URL).status_code, 403)
+        from accounts import rbac
+        from accounts.models import RolePermission
+        self.addCleanup(rbac.invalidate)
+        RolePermission.objects.create(role="agent", perm="leads.export", allowed=True)
+        rbac.invalidate()
+        (row,) = self.rows(self.a1)
+        self.assertEqual((row["Name"], row["Email"]), ("ரவி", ""))
+        self.assertNotIn("9876543210", row["Phone"])
 
 
 @override_settings(WHATSAPP_APP_SECRET="sec", WHATSAPP_VERIFY_TOKEN="vt", WHATSAPP_TOKEN="t", WHATSAPP_PHONE_NUMBER_ID="1")
