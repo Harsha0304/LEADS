@@ -22,10 +22,10 @@ def notifications(request):
     unread = qs.filter(is_read=False).count()
     if after and after.isdigit():
         qs = qs.filter(id__gt=int(after))
-    rows = qs.select_related("lead")[:30]
+    rows = qs[:30]
     return Response({"unread": unread, "results": [
         {"id": n.id, "kind": n.kind, "title": n.title, "body": n.body, "lead": n.lead_id, "is_read": n.is_read,
-         "claimable": n.kind == "new_lead" and n.lead is not None and n.lead.assigned_to_id is None, "created_at": n.created_at}
+         "created_at": n.created_at}
         for n in rows]})
 
 

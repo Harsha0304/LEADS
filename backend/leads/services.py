@@ -28,17 +28,6 @@ def touch_contact(lead: Lead, user: User):
         lead.first_contact_at = timezone.now()
 
 
-def claim_lead(lead_id: int, agent: User):
-    """Atomic first-come-first-served claim. Returns the lead, or None if someone else got it."""
-    with transaction.atomic():
-        n = Lead.objects.filter(pk=lead_id, assigned_to__isnull=True).update(assigned_to=agent, assigned_at=timezone.now())
-        if not n:
-            return None
-        lead = Lead.objects.get(pk=lead_id)
-        Activity.objects.create(lead=lead, user=agent, kind=Activity.Kind.ASSIGN, body=f"Claimed by {agent.name}")
-    return lead
-
-
 def change_status(lead: Lead, new_status: str, deal_value=None):
     """Single place that applies a status change, keeping won_at / deal_value consistent."""
     if new_status == lead.status:
@@ -74,7 +63,7 @@ def ingest_lead(*, source: LeadSource | None, name="", phone="", email="", city=
                 interest="", message="", campaign="", external_id=None, raw=None, project=None,
                 assign_to: User | None = None, actor: User | None = None, notify: bool = True):
     """Create a lead (or attach a repeat enquiry to the existing open one). Returns (lead, created).
-    A new lead has no owner until an agent claims it or a manager assigns it; nothing is assigned automatically.
+    A new lead has no owner until an admin or manager assigns it; nothing is assigned automatically.
 
     assign_to: give the new lead straight to this person (an agent adding their own walk-in), skipping the pool.
     actor:     the staff member who typed it in (logged, and not alerted about their own lead).
@@ -111,7 +100,7 @@ def ingest_lead(*, source: LeadSource | None, name="", phone="", email="", city=
         )
         if actor:
             Activity.objects.create(lead=lead, user=actor, kind=Activity.Kind.SYSTEM, body=f"Lead added by {actor.name} (source: {via})")
-        note = f"Assigned to {assign_to.name}" if assign_to else "Waiting in the claim pool for an agent to take it"
+        note = f"Assigned to {assign_to.name}" if assign_to else "Waiting in New leads to be assigned"
         Activity.objects.create(lead=lead, user=actor if assign_to else None, kind=Activity.Kind.ASSIGN, body=note)
     if notify:
         try:  # never let a notification/WhatsApp problem lose a lead

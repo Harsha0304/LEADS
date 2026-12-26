@@ -23,30 +23,36 @@ def mk(email, role="agent"):
     return User.objects.create_user(email=email, password="x" * 14, name=email.split("@")[0], role=role)
 
 
-class ClaimAndPrivacyTests(APITestCase):
+class NewLeadsAndPrivacyTests(APITestCase):
     def setUp(self):
         self.a1, self.a2, self.mgr = mk("a1@x.com"), mk("a2@x.com"), mk("m@x.com", "manager")
         self.src = LeadSource.objects.create(name="LP", kind="website")
 
-    def test_claim_pool_first_come_first_served(self):
+    def test_only_managers_hear_about_a_new_lead_and_they_assign_it(self):
         lead, _ = ingest_lead(source=self.src, name="Ravi", phone="9876543210")
         self.assertIsNone(lead.assigned_to)
-        self.assertEqual(Notification.objects.filter(kind="new_lead", lead=lead).count(), 3)  # 2 agents + manager
+        alerts = Notification.objects.filter(kind="new_lead", lead=lead)
+        self.assertEqual([n.user for n in alerts], [self.mgr])
+        self.client.force_authenticate(self.mgr)
+        self.assertEqual(self.client.get("/api/leads/?pool=1").json()["count"], 1)
+        self.assertEqual(self.client.post(f"/api/leads/{lead.id}/assign/", {"agent": self.a1.id}).status_code, 200)
+        self.assertEqual(self.client.get("/api/leads/?pool=1").json()["count"], 0)
+        self.assertFalse(alerts.filter(user=self.mgr, is_read=False).exists())  # dealt with
+        self.assertTrue(alerts.filter(user=self.a1, is_read=False).exists())    # the new owner is told
         self.client.force_authenticate(self.a1)
-        self.assertEqual(self.client.post(f"/api/leads/{lead.id}/claim/").status_code, 200)
-        self.client.force_authenticate(self.a2)
-        r = self.client.post(f"/api/leads/{lead.id}/claim/")
-        self.assertEqual(r.status_code, 409)
-        self.assertIn("already took", r.json()["detail"])
-        self.assertFalse(Notification.objects.filter(user=self.a2, kind="new_lead", is_read=False).exists())
+        self.assertEqual(self.client.get(f"/api/leads/{lead.id}/").status_code, 200)
 
-    def test_agent_cannot_act_on_unclaimed_lead(self):
+    def test_agents_cannot_see_or_take_a_new_lead(self):
         lead, _ = ingest_lead(source=self.src, name="Ravi", phone="9876543210")
         self.client.force_authenticate(self.a1)
-        self.assertEqual(self.client.get(f"/api/leads/{lead.id}/").status_code, 200)  # may view to decide
-        self.assertEqual(self.client.post(f"/api/leads/{lead.id}/activities/", {"body": "x"}).status_code, 403)
+        self.assertEqual(self.client.get("/api/leads/?pool=1").json()["count"], 0)
         self.assertEqual(self.client.get("/api/leads/").json()["count"], 0)
-        self.assertEqual(self.client.get("/api/leads/?pool=1").json()["count"], 1)
+        self.assertEqual(self.client.get(f"/api/leads/{lead.id}/").status_code, 404)
+        self.assertEqual(self.client.post(f"/api/leads/{lead.id}/activities/", {"body": "x"}).status_code, 404)
+        self.assertEqual(self.client.post(f"/api/leads/{lead.id}/claim/").status_code, 404)  # older app versions still call this
+        self.assertEqual(self.client.post(f"/api/leads/{lead.id}/assign/", {"agent": self.a1.id}).status_code, 403)
+        lead.refresh_from_db()
+        self.assertIsNone(lead.assigned_to)
 
     def test_phone_masked_for_agents_not_managers(self):
         lead, _ = ingest_lead(source=self.src, name="Ravi", phone="9876543210")
@@ -74,7 +80,7 @@ class AutomationTests(APITestCase):
         self.a1, self.mgr = mk("a1@x.com"), mk("m@x.com", "manager")
         self.src = LeadSource.objects.create(name="Meta Lead Ads", kind="meta")
 
-    def test_unclaimed_leads_are_never_assigned_automatically(self):
+    def test_new_leads_are_never_assigned_automatically(self):
         lead, _ = ingest_lead(source=self.src, name="R", phone="9876543210")
         Lead.objects.filter(pk=lead.pk).update(created_at=timezone.now() - timedelta(days=3))
         engine.run_cycle()

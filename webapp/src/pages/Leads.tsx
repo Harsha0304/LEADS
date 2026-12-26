@@ -41,7 +41,7 @@ function NewLeadModal({ user, onClose, onDone }: { user: User; onClose: () => vo
         <div className="form-2"><label className="field">Looking for<input value={f.interest} onChange={set("interest")} placeholder="Plot, villa, 2BHK…" /></label><label className="field">Budget<input value={f.budget} onChange={set("budget")} placeholder="20 – 30 L" /></label></div>
         <label className="field">Notes<textarea rows={2} value={f.message} onChange={set("message")} /></label>
         {mgr && (agents.data?.length ?? 0) > 0 && (
-          <label className="field">Give to<select value={f.assign_to} onChange={set("assign_to")}><option value="">New-leads pool (agents claim it)</option>{agents.data!.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+          <label className="field">Give to<select value={f.assign_to} onChange={set("assign_to")}><option value="">New leads (assign later)</option>{agents.data!.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
         )}
         {(!mgr || f.assign_to) && (
           <div className="form-2">
@@ -200,7 +200,7 @@ export default function Leads({ user }: { user: User }) {
         `/leads/bulk-assign/${allMatching ? `?${filterQuery()}` : ""}`,
         { method: "POST", body: { agent: ask.agent, ...(allMatching ? { all_matching: true } : { ids: [...sel] }) } });
       const s = r.updated === 1 ? "" : "s";
-      toast(r.updated === 0 ? "Nothing changed: they were already there." : `${r.updated} lead${s} ${r.agent ? `reassigned to ${r.agent.name}` : "returned to the pool"}${r.skipped ? ` (${r.skipped} already there)` : ""}`);
+      toast(r.updated === 0 ? "Nothing changed: they were already there." : `${r.updated} lead${s} ${r.agent ? `reassigned to ${r.agent.name}` : "returned to New leads"}${r.skipped ? ` (${r.skipped} already there)` : ""}`);
       setAsk(null); clearSel(); setTarget(""); load();
     } catch (e: any) { toast(e.message, "err"); }
     finally { setSaving(false); }
@@ -249,7 +249,7 @@ export default function Leads({ user }: { user: User }) {
           <form className="search" style={{ maxWidth: 340 }} onSubmit={(e) => { e.preventDefault(); set("search", q); }}>
             <Search size={16} /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by name, phone, city…" aria-label="Filter leads" />
           </form>
-          {canAssign && <select value={agent} onChange={(e) => set("assigned_to", e.target.value)} aria-label="Agent"><option value="">All agents</option><option value="none">Unassigned (in the pool)</option>{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>}
+          {canAssign && <select value={agent} onChange={(e) => set("assigned_to", e.target.value)} aria-label="Agent"><option value="">All agents</option><option value="none">Unassigned</option>{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>}
           {filtered && <button className="btn ghost sm" onClick={() => setSp(view === "board" ? { view: "board" } : {})}><X size={14} /> Clear filters</button>}
         </div>
         {view === "table" && (
@@ -299,16 +299,16 @@ export default function Leads({ user }: { user: User }) {
           <b>{selCount} lead{selCount === 1 ? "" : "s"} selected</b>
           <select value={target} onChange={(e) => setTarget(e.target.value)} aria-label="Reassign to"><option value="">Reassign to…</option>{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
           <button className="btn" disabled={!target || saving} onClick={() => setAsk({ agent: Number(target) })}><UserCog size={15} /> Reassign</button>
-          <button className="btn secondary" disabled={saving} onClick={() => setAsk({ agent: null })} title="Put them back in the New leads pool so any agent can claim them"><Undo2 size={15} /> Return to pool</button>
+          <button className="btn secondary" disabled={saving} onClick={() => setAsk({ agent: null })} title="Take them off their agent and put them back in New leads, to be assigned again"><Undo2 size={15} /> Return to New leads</button>
           <button className="btn ghost" onClick={clearSel}><X size={14} /> Clear</button>
         </div>
       )}
       {ask && (
-        <Modal title={ask.agent ? "Reassign these leads?" : "Return these leads to the pool?"} onClose={() => !saving && setAsk(null)}
+        <Modal title={ask.agent ? "Reassign these leads?" : "Return these leads to New leads?"} onClose={() => !saving && setAsk(null)}
           footer={<><button className="btn secondary" disabled={saving} onClick={() => setAsk(null)}>Cancel</button><button className="btn" disabled={saving} onClick={runBulk}>{saving ? "Working…" : ask.agent ? `Reassign ${selCount}` : `Return ${selCount}`}</button></>}>
           {ask.agent
             ? <p style={{ margin: 0 }}><b>{selCount} lead{selCount === 1 ? "" : "s"}</b> will move to <b>{targetName}</b>. Their open follow-ups move too, and the current owners are told.</p>
-            : <p style={{ margin: 0 }}><b>{selCount} lead{selCount === 1 ? "" : "s"}</b> will go back to the New leads pool, where any agent can claim {selCount === 1 ? "it" : "them"}.</p>}
+            : <p style={{ margin: 0 }}><b>{selCount} lead{selCount === 1 ? "" : "s"}</b> will go back to New leads and stay there until you assign {selCount === 1 ? "it" : "them"} again.</p>}
           {allMatching && <p className="muted small" style={{ margin: 0 }}>This includes leads on other pages: everything that matches your current filters.</p>}
         </Modal>
       )}

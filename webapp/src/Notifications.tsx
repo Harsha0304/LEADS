@@ -4,7 +4,7 @@ import { Bell, BellRing, CheckCheck, Flame, MessageCircle, Timer, UserCheck, Zap
 import { api } from "./api";
 import { timeAgo, useToast } from "./ui";
 
-type N = { id: number; kind: string; title: string; body: string; lead: number | null; is_read: boolean; claimable: boolean; created_at: string };
+type N = { id: number; kind: string; title: string; body: string; lead: number | null; is_read: boolean; created_at: string };
 
 const ICON: Record<string, ReactNode> = {
   new_lead: <Flame size={16} />, claimed: <UserCheck size={16} />, message: <MessageCircle size={16} />,
@@ -20,7 +20,7 @@ function beep() {
   } catch { /* audio blocked until user interacts */ }
 }
 
-export default function Bell_({ isAgent }: { isAgent: boolean }) {
+export default function Bell_() {
   const nav = useNavigate();
   const toast = useToast();
   const [items, setItems] = useState<N[]>([]);
@@ -69,10 +69,6 @@ export default function Bell_({ isAgent }: { isAgent: boolean }) {
     setOpen(false);
     if (n.lead) nav(`/leads/${n.lead}`);
   };
-  const claim = async (n: N) => {
-    try { await api(`/leads/${n.lead}/claim/`, { method: "POST" }); toast("Lead is yours. Contact them now!"); poll(); nav(`/leads/${n.lead}`); setOpen(false); }
-    catch (e: any) { toast(e.message, "err"); poll(); }
-  };
 
   return (
     <div className="bell-wrap" ref={box}>
@@ -92,7 +88,6 @@ export default function Bell_({ isAgent }: { isAgent: boolean }) {
                   {n.body && <div className="muted small">{n.body}</div>}
                   <div className="muted small">{timeAgo(n.created_at)}</div>
                 </div>
-                {isAgent && n.claimable && <button className="btn sm" onClick={() => claim(n)}>Claim</button>}
               </div>
             ))}
           </div>

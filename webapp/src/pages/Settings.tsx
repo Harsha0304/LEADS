@@ -52,7 +52,7 @@ export default function SettingsPage({ isAdmin }: { isAdmin: boolean }) {
         <div className="stack">
           <div className="card card-pad">
             <h3>Leads &amp; follow-ups</h3>
-            <p className="muted small" style={{ margin: "0 0 8px" }}>New leads wait under New leads until an agent claims one or a manager assigns it.</p>
+            <p className="muted small" style={{ margin: "0 0 8px" }}>New leads wait under New leads until an admin or manager assigns them to an agent.</p>
             <Row title="First-contact deadline (SLA)" hint="Agent and managers are alerted if the customer isn't contacted in time."><span className="row"><input disabled={ro} type="number" min={1} max={1440} style={{ width: 80 }} value={c.sla_minutes} onChange={(e) => setC({ ...c, sla_minutes: Number(e.target.value) })} onBlur={() => upd({ sla_minutes: c.sla_minutes })} /> min</span></Row>
             <Row title="Follow-up reminders" hint="Alert the agent 15 minutes before and again when a follow-up is due."><Switch disabled={ro} on={c.followup_reminders} set={(v) => upd({ followup_reminders: v })} /></Row>
             <Row title="Always book the next follow-up" hint="An agent closing a follow-up on an open lead must schedule the next one, so no lead goes cold."><Switch disabled={ro} on={c.require_next_followup} set={(v) => upd({ require_next_followup: v })} /></Row>

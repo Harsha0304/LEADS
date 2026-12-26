@@ -93,7 +93,7 @@ class Command(BaseCommand):
             agent = random.choices(agents, weights=bias)[0]
             Lead.objects.filter(pk=lead.pk).update(created_at=now - age, assigned_to=agent, assigned_at=now - age + timedelta(minutes=1))
             lead.refresh_from_db()
-            if i % 9 == 8:  # a few unclaimed leads for the pool
+            if i % 9 == 8:  # a few leads still waiting to be assigned
                 Lead.objects.filter(pk=lead.pk).update(assigned_to=None, assigned_at=None, created_at=now - timedelta(minutes=random.randint(2, 8)))
                 continue
             first = now - age + timedelta(minutes=random.choice([3, 8, 14, 25, 50, 120]))
@@ -121,6 +121,6 @@ class Command(BaseCommand):
                 WhatsAppMessage.objects.create(lead=lead, direction="out", kind="text", body="Sure! Sharing the details now.", sent_by=agent, state="delivered")
                 Lead.objects.filter(pk=lead.pk).update(last_inbound_at=t, wa_unread=random.choice([0, 0, 1, 2]))
         for ag in agents[:2]:
-            Notification.objects.create(user=ag, kind="new_lead", title="New lead — claim it: Sample", body="3BHK · Chennai")
+            Notification.objects.create(user=ag, kind="new_lead", title="Lead assigned to you: Sample", body="3BHK · Chennai")
         self.stdout.write(self.style.SUCCESS(
             f"Seeded {Lead.objects.count()} leads. Logins: admin@demo.test / manager@demo.test / agent1@demo.test (password {PASSWORD})"))

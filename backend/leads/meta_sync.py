@@ -239,9 +239,8 @@ def _announce(quiet_ids):
     n = len(quiet_ids)
     title = f"{n} earlier Meta lead{'s' if n != 1 else ''} brought in"
     pooled = Lead.objects.filter(pk__in=quiet_ids, assigned_to__isnull=True).count()
-    if pooled:
-        nt.notify(nt.active_agents(), "new_lead", title, f"{pooled} waiting in New leads. Claim them.")
-    nt.notify(nt.active_managers(), "system", title, "From the Meta Lead Ads sync")
+    waiting = f". {pooled} waiting in New leads to be assigned." if pooled else ""
+    nt.notify(nt.active_managers(), "system", title, f"From the Meta Lead Ads sync{waiting}")
 
 
 def maybe_sync(budget: float = 20) -> dict | None:

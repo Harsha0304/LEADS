@@ -36,8 +36,8 @@ def on_new_lead(lead: Lead, actor=None):
     if lead.assigned_to_id:
         nt.notify(others([lead.assigned_to]), "new_lead", f"New lead assigned: {label}", detail, lead)
         nt.notify(others(nt.active_managers()), "new_lead", f"New lead: {label} → {lead.assigned_to.name}", detail, lead)
-    else:  # claim pool: shout to every agent so someone grabs it
-        nt.notify(others(list(nt.active_agents()) + list(nt.active_managers())), "new_lead", f"New lead — claim it: {label}", detail, lead)
+    else:  # agents hear about it once it is given to them
+        nt.notify(others(nt.active_managers()), "new_lead", f"New lead to assign: {label}", detail, lead)
 
     if cfg.welcome_enabled and wa_client.configured() and lead.source and lead.source.name != "WhatsApp":
         tpl = _welcome_template(cfg, lead)

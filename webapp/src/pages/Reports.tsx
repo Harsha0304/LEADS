@@ -126,7 +126,7 @@ export default function Reports() {
                     <tr key={r.lead} style={{ cursor: "default" }}>
                       <td><Link to={`/leads/${r.lead}`}><b>{r.name}</b></Link><div className="muted small">{fmtDateTime(r.received)}</div></td>
                       <td><SourceTag name={r.source} /><div className="muted small">{r.campaign}</div></td>
-                      <td>{r.owner ?? <span style={{ color: "var(--warn)" }}>Unclaimed</span>}</td>
+                      <td>{r.owner ?? <span style={{ color: "var(--warn)" }}>Unassigned</span>}</td>
                       <td className="small">{r.handlers.length ? r.handlers.map((h) => `${h.name} (${h.actions})`).join(", ") : <span className="muted">—</span>}</td>
                       <td><StatusBadge status={r.status} /></td><td className="hide-sm mono">{r.response_min === null ? "—" : `${r.response_min} min`}</td><td className="mono">{r.deal_value ? inrShort(r.deal_value) : "—"}</td>
                     </tr>))}</tbody>

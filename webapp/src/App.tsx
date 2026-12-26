@@ -89,9 +89,10 @@ export default function App() {
 
   const P = (perm: string) => can(user, perm);
   const mgr = P("leads.view_all");
+  const assigner = mgr && P("leads.assign"); // New leads is where unassigned leads are given to agents
   const go = (to: string) => () => nav(to);
   const commands: Cmd[] = [
-    { id: "p-dash", label: "Dashboard", group: "Go to", run: go("/") }, { id: "p-pool", label: "New leads (claim pool)", group: "Go to", run: go("/pool") },
+    { id: "p-dash", label: "Dashboard", group: "Go to", run: go("/") }, ...(assigner ? [{ id: "p-pool", label: "New leads (assign)", group: "Go to", run: go("/pool") }] : []),
     { id: "p-profile", label: "My profile, password & feature guide", group: "Go to", run: go("/profile") },
     { id: "p-leads", label: "My leads", group: "Go to", run: go("/leads") }, ...(P("pipeline.board") ? [{ id: "p-board", label: "Pipeline board", group: "Go to", run: go("/leads?view=board") }] : []),
     { id: "p-wa", label: "WhatsApp inbox", group: "Go to", run: go("/whatsapp") }, { id: "p-fu", label: "Follow-ups", group: "Go to", run: go("/followups") },
@@ -125,7 +126,7 @@ export default function App() {
           <nav className="nav" aria-label="Main">
             <div className="nav-label">Workspace</div>
             {link("/", <LayoutDashboard size={18} />, "Dashboard")}
-            {link("/pool", <Flame size={18} />, "New leads", pool)}
+            {assigner && link("/pool", <Flame size={18} />, "New leads", pool)}
             {link("/leads", <Users size={18} />, mgr ? "All leads" : "My leads")}
             {P("pipeline.board") && link("/leads?view=board", <KanbanSquare size={18} />, "Pipeline")}
             {(P("whatsapp.send") || P("whatsapp.view_all")) && link("/whatsapp", <MessageCircle size={18} />, "WhatsApp", unreadWa)}
@@ -161,7 +162,7 @@ export default function App() {
             <button className="btn secondary sm hide-sm" data-tour="cmdk" onClick={() => setCmdk(true)} aria-label="Open command palette"><Command size={14} /> <span className="kbd">Ctrl K</span></button>
             <div className="grow" />
             <ShiftWidget worked={pres.worked} since={pres.st?.login_at ?? null} />
-            <Notifications isAgent={P("leads.claim")} />
+            <Notifications />
             <button className="btn secondary icon" data-tour="theme" onClick={toggleTheme} aria-label="Toggle dark mode" title="Toggle theme">{theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}</button>
             <button className="btn secondary icon" data-tour="help" onClick={() => setTour(true)} aria-label="Start the tutorial" title="Tutorial: what is what"><CircleQuestionMark size={17} /></button>
           </header>
@@ -171,7 +172,7 @@ export default function App() {
               <Route path="/" element={<Dashboard user={user} />} />
               <Route path="/leads" element={<Leads user={user} />} />
               <Route path="/leads/:id" element={<LeadDetail user={user} />} />
-              <Route path="/pool" element={<Pool user={user} />} />
+              {assigner && <Route path="/pool" element={<Pool onAssigned={() => setPool((n) => Math.max(0, n - 1))} />} />}
               <Route path="/profile" element={<Profile user={user} onTour={() => setTour(true)} onSignOut={signOut} />} />
               {(P("whatsapp.send") || P("whatsapp.view_all")) && <Route path="/whatsapp" element={<WhatsApp />} />}
               {P("leaderboard.view") && <Route path="/leaderboard" element={<Leaderboard />} />}

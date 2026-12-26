@@ -1,7 +1,7 @@
 name: cs_leads
 description: CS Promoters sales team app - calls, follow-ups and call recording.
 publish_to: none
-version: 0.1.0+1
+version: 0.1.2+3
 
 environment:
   sdk: ">=3.4.0 <4.0.0"

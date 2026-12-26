@@ -102,8 +102,9 @@ class PullTests(Base):
         self.assertEqual(set(Lead.objects.values_list("external_id", flat=True)), {"meta:1", "meta:2", "meta:3", "meta:4"})
         self.assertEqual(alerts.call_count, 1)  # only the 5-minute-old lead gets the normal new-lead alert
         self.assertEqual(Lead.objects.get(external_id="meta:1").campaign, "Green Meadows")
-        self.assertTrue(Notification.objects.filter(user=self.a1, title__startswith="3 earlier Meta leads").exists())
-        self.assertTrue(Notification.objects.filter(user=self.mgr, kind="system").exists())
+        self.assertFalse(Notification.objects.filter(user=self.a1).exists())  # agents hear only when a lead is given to them
+        summary = Notification.objects.get(user=self.mgr, title__startswith="3 earlier Meta leads")
+        self.assertIn("3 waiting in New leads", summary.body)
         state = MetaSync.get()
         self.assertIsNotNone(state.covered_until)
         self.assertEqual(state.resume, {})

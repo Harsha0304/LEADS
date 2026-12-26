@@ -1,6 +1,6 @@
 import { FormEvent, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Building2, ExternalLink, FileText, Hand, Lock, MessageCircle, Share2, Trash2, Users } from "lucide-react";
+import { Building2, ExternalLink, FileText, Lock, MessageCircle, Share2, Trash2, Users } from "lucide-react";
 import Chat from "../Chat";
 import { DealModal, DeleteRecordingButton, inr } from "../components";
 import { ArrowLeft, BellPlus, Calendar, Check, CheckCheck, Mail, MapPin, MessageSquareText, Mic, Pause, Phone, PhoneCall, Play, Smartphone, Wallet, Home, ArrowRightLeft, UserCog, Clock } from "lucide-react";
@@ -41,7 +41,6 @@ export default function LeadDetail({ user }: { user: User }) {
   const canDelete = can(user, "records.delete");
   const navigate = useNavigate();
   const canAssign = can(user, "leads.assign");
-  const canClaim = can(user, "leads.claim");
   const { id } = useParams();
   const toast = useToast();
   const lead = useFetch(() => api<Lead>(`/leads/${id}/`), [id]);
@@ -76,13 +75,9 @@ export default function LeadDetail({ user }: { user: User }) {
   async function toggleShare(sh: Share) {
     try { await api(`/shares/${sh.id}/`, { method: "PATCH", body: { is_active: !sh.is_active } }); toast(sh.is_active ? "Link switched off" : "Link switched on"); shares.reload(); } catch (x: any) { toast(x.message, "err"); }
   }
-  const unclaimed = !l.assigned_to;
+  const unassigned = !l.assigned_to;
   const canWork = isManager || l.mine;
 
-  async function claim() {
-    try { await api(`/leads/${id}/claim/`, { method: "POST" }); toast("Lead is yours. Contact them now!"); refresh(); }
-    catch (e: any) { toast(e.message, "err"); lead.reload(); }
-  }
   const post = async (body: Record<string, unknown>, okMsg: string) => {
     try { await api(`/leads/${id}/activities/`, { method: "POST", body }); toast(okMsg); refresh(); return true; }
     catch (e: any) { toast(e.message, "err"); return false; }
@@ -115,7 +110,7 @@ export default function LeadDetail({ user }: { user: User }) {
     } catch (x: any) { toast(x.message, "err"); }
   }
   async function assign(agent: number) {
-    try { await api(`/leads/${id}/assign/`, { method: "POST", body: { agent } }); toast("Lead reassigned"); refresh(); } catch (x: any) { toast(x.message, "err"); }
+    try { await api(`/leads/${id}/assign/`, { method: "POST", body: { agent } }); toast(unassigned ? "Lead assigned" : "Lead reassigned"); refresh(); } catch (x: any) { toast(x.message, "err"); }
   }
 
   const curIdx = STEPS.indexOf(l.status);
@@ -131,12 +126,10 @@ export default function LeadDetail({ user }: { user: User }) {
               <Avatar name={l.name || l.phone} size="lg" />
               <div className="grow"><h2 style={{ fontSize: 19 }}>{l.name || "(no name)"}</h2><div style={{ marginTop: 6 }}><StatusBadge status={l.status} /></div></div>
             </div>
-            {unclaimed && canClaim ? (
-              <button className="btn" style={{ width: "100%", marginTop: 16 }} onClick={claim}><Hand size={16} /> Claim this lead</button>
-            ) : canWork && (
+            {canWork && (
               <p className="muted small row" style={{ margin: "16px 0 0", gap: 6, alignItems: "flex-start" }}><Smartphone size={14} style={{ flex: "none", marginTop: 2 }} /> Calls are placed from the Android app. Come back here to log what the customer said.</p>
             )}
-            {canWork && !unclaimed && (canWa || canShare) && (
+            {canWork && !unassigned && (canWa || canShare) && (
               <div className="row wrap" style={{ marginTop: 12 }}>
                 {canWa && <button className="btn wa-btn" onClick={() => setWaOpen(true)}><MessageCircle size={16} /> WhatsApp</button>}
                 {canShare && <button className="btn secondary" onClick={() => setShareOpen(true)}><Share2 size={16} /> Share brochure</button>}
@@ -159,7 +152,7 @@ export default function LeadDetail({ user }: { user: User }) {
               <dt>Agent</dt><dd>{l.assigned_to_name ? <span className="row"><Avatar name={l.assigned_to_name} size="sm" />{l.assigned_to_name}</span> : <span style={{ color: "var(--warn)" }}>Unassigned</span>}</dd>
             </dl>
             {canAssign && (
-              <label className="field" style={{ marginTop: 14 }}>Reassign to
+              <label className="field" style={{ marginTop: 14 }}>{unassigned ? "Assign to" : "Reassign to"}
                 <select value={l.assigned_to ?? ""} onChange={(e) => assign(Number(e.target.value))}><option value="" disabled>Choose agent…</option>{(agents.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
               </label>
             )}
@@ -218,7 +211,6 @@ export default function LeadDetail({ user }: { user: User }) {
               <span className="muted small">The note above is attached to the reminder.</span>
             </div>
           </div>}
-          {!canWork && <div className="card card-pad t2">This lead is waiting to be claimed. Claim it to log calls, send WhatsApp messages and set follow-ups.</div>}
 
           <div className="card">
             <div className="tabs" role="tablist">

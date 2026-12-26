@@ -20,8 +20,8 @@ export type Step = { id: string; icon: ReactNode; title: string; text: string; t
 export const ROLE_LABEL: Record<User["role"], string> = { admin: "an Admin", manager: "a Manager", agent: "a Sales Agent" };
 export const ROLE_BLURB: Record<User["role"], string> = {
   admin: "Full access: every lead, the whole team, users, roles, integrations and settings.",
-  manager: "Sees every lead and the whole team, reassigns leads, reads reports and watches attendance.",
-  agent: "Works their own leads: claims new ones, calls, messages on WhatsApp and follows up.",
+  manager: "Sees every lead and the whole team, assigns leads, reads reports and watches attendance.",
+  agent: "Works the leads given to them: calls, messages on WhatsApp and follows up.",
 };
 
 const mgr = (u: User) => can(u, "leads.view_all");
@@ -40,14 +40,10 @@ export const FEATURES: Feature[] = [
       : ["Look at Overdue follow-ups first and clear them.", "Click any card to jump straight to those leads."]),
   },
   {
-    id: "pool", icon: <Flame size={18} />, to: "/pool", show: always,
+    id: "pool", icon: <Flame size={18} />, to: "/pool", show: (u) => mgr(u) && can(u, "leads.assign"),
     title: () => "New leads",
-    what: (u) => (can(u, "leads.claim")
-      ? "Fresh leads from Meta ads, Google ads and the website land here before anyone owns them. The first agent to press Claim gets the lead, so speed wins. A bell and a sound tell you the moment one arrives."
-      : "Leads nobody owns yet. They wait here until an agent claims them or you assign them; nothing is assigned automatically, so check this page for leads that are waiting."),
-    todo: (u) => (can(u, "leads.claim")
-      ? ["Press Claim this lead, then call the customer straight away from the Android app.", "\"Too late\" means a colleague was faster. Try the next one.", "Keep the site open and allow notifications so you never miss a new lead."]
-      : ["Open a lead and choose Reassign to give it to a specific agent.", "Or tick several on All leads and reassign them together."]),
+    what: () => "Fresh leads from Meta ads, Google ads and the website land here before anyone owns them. Agents cannot see them until you assign them, and nothing is assigned automatically. A bell and a sound tell you the moment one arrives.",
+    todo: () => ["Choose an agent on the lead and press Assign. The agent is alerted straight away.", "To give out many at once, open All leads, filter Unassigned, tick them and reassign them together."],
   },
   {
     id: "leads", icon: <Users size={18} />, to: "/leads", show: always,
@@ -58,7 +54,7 @@ export const FEATURES: Feature[] = [
     todo: (u) => (can(u, "leads.assign")
       ? ["Tick leads (or the top box for the whole page), choose an agent, press Reassign. Use \"Select all\" to move everything that matches your filters, even across pages.",
          "To move all of one agent's leads: filter by that agent, select all, then reassign.",
-         "Filter Unassigned to find leads waiting for an owner. Return to pool puts them back for agents to claim.",
+         "Filter Unassigned to find leads waiting for an owner. Return to New leads takes them off their agent until you assign them again.",
          ...(can(u, "leads.export") ? ["Export downloads every lead that matches your filters as a CSV file (every export is logged)."] : [])]
       : ["Call the customer from the Android app, then open the lead here and write what they said under Save update.", "Change the status as the customer moves forward (Contacted, Interested, Site visit…).", "Use Add lead for walk-ins and phone enquiries that did not come from an ad."]),
   },
@@ -154,7 +150,7 @@ export function tourSteps(u: User): Step[] {
   const first = (u.name || "").trim().split(/\s+/)[0] || "there";
   const typical = mgr(u)
     ? ["Dashboard: give every Unassigned lead an owner.", "Team performance: look for overdue follow-ups.", "Team reports: review the week."]
-    : ["New leads: claim a lead, then call the customer from the Android app.", "On the lead: write what the customer said, Save update.", "Schedule the next follow-up, then work the red ones each morning."];
+    : ["My leads: open a new lead given to you, then call the customer from the Android app.", "On the lead: write what the customer said, Save update.", "Schedule the next follow-up, then work the red ones each morning."];
   return [
     { id: "welcome", icon: <Rocket size={18} />, title: `Welcome, ${first}!`, text: `You're signed in as ${ROLE_LABEL[u.role]}. This short tour shows what each part of the platform does and what to do next. It takes about two minutes. You can skip it now and replay it any time from your Profile.` },
     ...FEATURES.filter((f) => f.show(u)).map((f): Step => ({ id: f.id, icon: f.icon, title: f.title(u), text: f.what(u), todo: f.todo(u), target: `[data-tour="nav-${f.id}"]`, nav: true })),

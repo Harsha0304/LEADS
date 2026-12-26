@@ -10,7 +10,7 @@ import 'alerts_screen.dart';
 import 'login_screen.dart';
 import 'tabs.dart';
 
-/// The Android app is the FIELD tool: claim leads, call, log what the customer said, follow up, clock in.
+/// The Android app is the FIELD tool: call assigned leads, log what the customer said, follow up, clock in.
 /// Management (reports, pipeline board, settings, integrations, roles, audit) lives on the desktop website.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -70,8 +70,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final p = Presence.instance;
     final tabs = <({String label, IconData icon, Widget page})>[
-      (label: 'Today', icon: Icons.today, page: TodayTab(onGoTo: (i) => setState(() => _tab = i))),
-      if (_api.can('leads.claim')) (label: 'New', icon: Icons.local_fire_department, page: const PoolTab()),
+      (label: 'Today', icon: Icons.today, page: const TodayTab()),
       (label: 'My leads', icon: Icons.people, page: const LeadsTab()),
       (label: 'Follow-ups', icon: Icons.alarm, page: const FollowUpsTab()),
       (label: 'More', icon: Icons.menu, page: MoreTab(onSignOut: _signOut)),

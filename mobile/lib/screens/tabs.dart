@@ -62,8 +62,7 @@ abstract class _Loading<T extends StatefulWidget> extends State<T> {
 
 // ───────────── Today: shift, KPIs, what to do next ─────────────
 class TodayTab extends StatefulWidget {
-  const TodayTab({super.key, required this.onGoTo});
-  final void Function(int) onGoTo;
+  const TodayTab({super.key});
   @override
   State<TodayTab> createState() => _TodayState();
 }
@@ -121,57 +120,8 @@ class _TodayState extends _Loading<TodayTab> {
         tile('Calls today', k['calls_today'], Icons.phone),
         tile('Won this month', k['won_month'] ?? k['won'], Icons.emoji_events),
       ])),
-      if (Api.instance.can('leads.claim'))
-        ListTile(leading: const Icon(Icons.local_fire_department, color: Colors.deepOrange), title: const Text('Claim new leads'), subtitle: const Text('First to tap owns the lead'), trailing: const Icon(Icons.chevron_right), onTap: () => widget.onGoTo(1)),
     ]);
   }
-}
-
-// ───────────── New leads (claim pool) ─────────────
-class PoolTab extends StatefulWidget {
-  const PoolTab({super.key});
-  @override
-  State<PoolTab> createState() => _PoolState();
-}
-
-class _PoolState extends _Loading<PoolTab> {
-  List rows = [];
-  _PoolState() { every = const Duration(seconds: 10); }
-
-  @override
-  Future<void> fetch() async {
-    final d = await Api.instance.get('/leads/', query: {'pool': 1, 'page_size': 50, 'ordering': '-created_at'});
-    rows = d['results'];
-  }
-
-  Future<void> claim(Map l) async {
-    try {
-      await Api.instance.post('/leads/${l['id']}/claim/');
-      if (mounted) _openLead(context, l['id'], reload);
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
-      reload();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => list([
-        for (final l in rows)
-          Card(
-            margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(_title(l), style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 4),
-                Text([l['city'], l['interest'], if ('${l['budget']}'.isNotEmpty) '₹${l['budget']}'].where((s) => '${s ?? ''}'.isNotEmpty).join(' · ')),
-                Text('${l['source_name'] ?? 'Lead'} · ${_fmt.format(DateTime.parse(l['created_at']).toLocal())}', style: Theme.of(context).textTheme.bodySmall),
-                const SizedBox(height: 10),
-                SizedBox(width: double.infinity, child: FilledButton.icon(onPressed: () => claim(l), icon: const Icon(Icons.pan_tool), label: const Text('Claim this lead'))),
-              ]),
-            ),
-          ),
-      ], empty: 'No unclaimed leads right now. New ones appear here instantly.');
 }
 
 // ───────────── My leads ─────────────
@@ -217,7 +167,7 @@ class _LeadsState extends _Loading<LeadsTab> {
                 trailing: l['next_followup_at'] == null ? null : Text(_fmt.format(DateTime.parse(l['next_followup_at']).toLocal()), style: const TextStyle(fontSize: 11)),
                 onTap: () => _openLead(context, l['id'], reload),
               ),
-          ], empty: 'No leads yet. Claim some from the New tab, or add one.'),
+          ], empty: 'No leads yet. Leads given to you appear here, or add one.'),
         ),
       ]));
 }

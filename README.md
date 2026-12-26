@@ -48,7 +48,7 @@ Production: `docker compose up -d` (set `DB_PASSWORD`, fill `backend/.env`), beh
 
 **Pulling every Meta lead (history + anything the webhook missed).** Admin > Integrations > Meta Lead Ads > *Lead sync*: **Pull full history** lists every lead form on the page and fetches all their leads; **Sync now** fetches only leads since the last complete pass (with a 1-hour overlap). The automation cycle also pulls by itself every `META_SYNC_MINUTES` (default 15, minimum 5). A pull stops after about 40 s (8 s when it runs from a browser/phone poll) and saves where it got to, so large histories finish over several runs; the access token is never stored with that progress. Leads are matched on `meta:<lead id>` (same id as the webhook and the CSV import), so nothing is added twice; a repeat enquiry from a known phone is logged once only. Leads older than 24 h arrive quietly (no per-lead alert or WhatsApp welcome) and one summary goes to agents and managers. Custom form questions are kept on the lead as "Form answers". **Subscribe page** subscribes the page to `leadgen` (the token needs `pages_manage_metadata`), and **Test connection** checks the token, lists forms, confirms `leads_retrieval` and the subscription. Optional settings: `META_PAGE_ID` (default: the token's page), `META_API_VERSION` (default `v21.0`; set it to a version your Meta app dashboard lists as current). Imported leads keep Meta's own `created_time` in the stored payload; `created_at` is when they entered this system.
 
-Every new lead is de-duplicated by phone (repeat enquiries are added to the existing open lead's timeline) and **waits in the New leads pool until an agent claims it or a manager assigns it**. Nothing is assigned automatically. Follow-ups show on the agent's "Follow-ups" tab (due today / overdue) and on the manager dashboard.
+Every new lead is de-duplicated by phone (repeat enquiries are added to the existing open lead's timeline) and **waits in the New leads pool until an admin or manager assigns it to an agent**. Agents cannot see it before that. Nothing is assigned automatically. Follow-ups show on the agent's "Follow-ups" tab (due today / overdue) and on the manager dashboard.
 
 > Meta/Google need a public HTTPS URL – use your deployed API or a tunnel while testing.
 
@@ -125,8 +125,8 @@ Use `--dart-define=API_URL=https://...` (HTTPS) for release builds, and build wi
 
 Staff never see the token or the customer's number. Each outgoing message is stamped with the staff member who sent it, so there is a complete accountability trail. WhatsApp only allows free text inside 24 h of the customer's last message; outside that window the UI offers approved templates only.
 
-## Meta Lead Ads → instant WhatsApp → claim
-Lead arrives (webhook) → welcome template is sent from the company number (campaign-specific if a keyword rule matches) → every agent gets a "claim it" alert (bell, sound, desktop notification) → first agent to press **Claim** owns it (atomic, no double-claim) → managers see who took it. A lead nobody claims stays in the pool; managers can assign it by hand.
+## Meta Lead Ads → instant WhatsApp → assign
+Lead arrives (webhook) → welcome template is sent from the company number (campaign-specific if a keyword rule matches) → admins and managers get a "New lead to assign" alert (bell, sound, desktop notification) → they choose an agent on the **New leads** page and press **Assign** → that agent is alerted. A lead stays in New leads until someone assigns it.
 
 ## Automations (run `python manage.py run_automations --loop`, or the `worker` compose service)
 First-contact SLA alerts to agent and managers · follow-up reminders at due time · cold-lead WhatsApp nudge · inbound-message alerts · automatic status bump when an unreachable customer replies.
@@ -135,7 +135,7 @@ First-contact SLA alerts to agent and managers · follow-up reminders at due tim
 *Team reports* (managers): per-agent assigned / handled / calls / WhatsApp / site visits / wins / revenue / first-response time / SLA breaches / incentive, a per-agent drill-down, a customer **handling log** (who owned and who touched every lead), campaign ROI, and CSV export (audited, formula-injection safe). The *Leaderboard* is visible to everyone; money figures are private to the individual and managers. Incentive plan (per win, per site visit, % of deal, bonus threshold) is editable by admins.
 
 ## Fraud controls
-Phone numbers are masked for agents (toggle in settings), search cannot be used to guess hidden digits, agents only see leads they own or that are in the claim pool, WhatsApp and office-line calls go through company lines, recordings and audit log are append-only, report and lead exports are logged.
+Phone numbers are masked for agents (toggle in settings), search cannot be used to guess hidden digits, agents only see leads assigned to them, WhatsApp and office-line calls go through company lines, recordings and audit log are append-only, report and lead exports are logged.
 
 **Lead export:** Leads > *Export* downloads everything that matches the current filters as CSV (permission *Export leads to CSV*; admin and manager by default). A role that cannot see phone numbers gets them masked in the file.
 
@@ -164,7 +164,7 @@ The two clients are deliberately different tools.
 
 | Area | Desktop website (management) | Android app (field agent) |
 |---|---|---|
-| Claim new leads | yes | yes (New tab, instant alerts) |
+| Assign new leads (admin, manager) | yes (New leads page) | no |
 | My leads, lead detail, log update, follow-ups | yes | yes |
 | Office-line call (Exotel, recorded) | yes | yes |
 | SIM call + record + background upload | no | yes |

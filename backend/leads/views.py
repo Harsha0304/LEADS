@@ -16,13 +16,14 @@ from rest_framework.response import Response
 from accounts.models import User
 from accounts.permissions import Perm
 from automation import notify as nt
+from automation.models import Notification
 from core import audit
 from core.csvfile import csv_response
 
 from . import erase, importer
 from .models import Activity, FollowUp, Lead, LeadSource, normalize_phone
 from .privacy import policy
-from .services import assign_lead, change_status, claim_lead, ingest_lead, open_duplicate, touch_contact
+from .services import assign_lead, change_status, ingest_lead, open_duplicate, touch_contact
 
 
 class ActivitySerializer(serializers.ModelSerializer):
@@ -134,7 +135,7 @@ BULK_ASSIGN_MAX = 2000  # one request moves at most this many leads (keeps the t
 def _bulk_note(old_name, agent):
     if agent:
         return f"Reassigned from {old_name} to {agent.name}" if old_name else f"Assigned to {agent.name}"
-    return f"Returned to the claim pool (was with {old_name})" if old_name else "Returned to the claim pool"
+    return f"Returned to New leads (was with {old_name})" if old_name else "Returned to New leads"
 
 
 class LeadViewSet(viewsets.ModelViewSet):
@@ -149,18 +150,9 @@ class LeadViewSet(viewsets.ModelViewSet):
         qs = Lead.objects.select_related("assigned_to", "source")
         u = self.request.user
         pool = bool(self.request.query_params.get("pool"))
-        if u.can("leads.view_all"):
-            return qs.filter(assigned_to__isnull=True) if pool else qs
-        if self.detail:  # an agent may open a pool lead to decide whether to claim it
-            return qs.filter(Q(assigned_to=u) | Q(assigned_to__isnull=True))
-        return qs.filter(assigned_to__isnull=True) if pool else qs.filter(assigned_to=u)
-
-    def get_object(self):
-        lead = super().get_object()
-        u = self.request.user
-        if not u.can("leads.view_all") and lead.assigned_to_id != u.id and self.action not in ("retrieve", "claim"):
-            raise PermissionDenied("Claim this lead first")
-        return lead
+        if not u.can("leads.view_all"):  # agents see a lead only once it has been given to them
+            qs = qs.filter(assigned_to=u)
+        return qs.filter(assigned_to__isnull=True) if pool else qs
 
     def destroy(self, request, *args, **kwargs):
         """Permanently delete a lead with its calls, recordings, messages and history. Admins only."""
@@ -181,9 +173,9 @@ class LeadViewSet(viewsets.ModelViewSet):
         d, u = ser.validated_data, request.user
         dup = open_duplicate(d["phone"])
         if dup:
-            visible = u.can("leads.view_all") or dup.assigned_to_id in (None, u.id)
-            owner = dup.assigned_to.name if dup.assigned_to else "the new-leads pool"
-            return Response({"detail": f"This number is already an open lead ({dup.name or 'no name'}), with {owner}.",
+            visible = u.can("leads.view_all") or dup.assigned_to_id == u.id
+            where = f"with {dup.assigned_to.name}" if dup.assigned_to else "waiting in New leads to be assigned"
+            return Response({"detail": f"This number is already an open lead ({dup.name or 'no name'}), {where}.",
                              "lead": dup.pk if visible else None}, status=status.HTTP_409_CONFLICT)
         source = _manual_source(request.data.get("source"))
         owner = None
@@ -266,11 +258,8 @@ class LeadViewSet(viewsets.ModelViewSet):
                 created.append(lead)
         n = len(created)
         if n:
-            pooled = sum(1 for x in created if not x.assigned_to_id)
             title = f"{n} new lead{'s' if n != 1 else ''} imported from {source.name}"
-            if pooled:
-                nt.notify(nt.active_agents(), "new_lead", title, f"{pooled} waiting in New leads. Claim them.")
-            nt.notify([m for m in nt.active_managers() if m.pk != request.user.pk], "system", title, f"By {request.user.name}")
+            nt.notify([m for m in nt.active_managers() if m.pk != request.user.pk], "system", title, f"By {request.user.name}. Waiting in New leads to be assigned.")
             for agent_id, k in Counter(x.assigned_to_id for x in created if x.assigned_to_id).items():
                 nt.notify(User.objects.filter(pk=agent_id), "new_lead", f"{k} imported lead{'s' if k != 1 else ''} assigned to you", source.name)
         audit.log(request, "lead.imported", source=source.name, created=n, rows=len(out))
@@ -281,21 +270,6 @@ class LeadViewSet(viewsets.ModelViewSet):
         if policy(self.request).masked:
             serializer.validated_data.pop("phone", None)
         serializer.save()
-
-    @action(detail=True, methods=["post"])
-    def claim(self, request, pk=None):
-        if not request.user.can("leads.claim"):
-            raise PermissionDenied("Your role cannot claim leads")
-        lead = claim_lead(int(pk), request.user)
-        if lead is None:
-            owner = Lead.objects.filter(pk=pk).select_related("assigned_to").first()
-            who = owner.assigned_to.name if owner and owner.assigned_to else "Someone"
-            return Response({"detail": f"Too late. {who} already took this lead."}, status=status.HTTP_409_CONFLICT)
-        from automation.models import Notification  # clear everyone else's "claim it" alerts
-        Notification.objects.filter(lead=lead, kind="new_lead", is_read=False).exclude(user=request.user).update(is_read=True)
-        nt.notify(nt.active_managers(), "claimed", f"{request.user.name} claimed {lead.name or 'a lead'}", "", lead)
-        audit.log(request, "lead.claimed", lead)
-        return Response(LeadSerializer(lead, context={"request": request}).data)
 
     @action(detail=True, methods=["get", "post"])
     def activities(self, request, pk=None):
@@ -329,6 +303,8 @@ class LeadViewSet(viewsets.ModelViewSet):
         except (User.DoesNotExist, ValueError, TypeError):
             raise serializers.ValidationError({"agent": "Choose an active agent"})
         assign_lead(lead, agent, by=request.user)
+        # the lead has an owner now, so the "new lead to assign" alerts are done for everyone
+        Notification.objects.filter(lead=lead, kind="new_lead", is_read=False).update(is_read=True)
         nt.notify([agent], "new_lead", f"Lead assigned to you: {lead.name or 'lead'}", f"By {request.user.name}", lead)
         audit.log(request, "lead.assigned", lead, agent=agent.pk)
         return Response(LeadSerializer(lead, context={"request": request}).data)
@@ -340,7 +316,7 @@ class LeadViewSet(viewsets.ModelViewSet):
         Body: {"agent": <id> | null, "ids": [..]}  or  {"agent": .., "all_matching": true}.
         With all_matching the same ?status=&assigned_to=&search= query string the list uses is applied, so
         "select everything that matches" moves exactly what the manager is looking at, across all pages.
-        agent = null returns the leads to the claim pool."""
+        agent = null returns the leads to New leads."""
         raw = request.data.get("agent")
         agent = None
         if raw not in (None, ""):
@@ -382,7 +358,7 @@ class LeadViewSet(viewsets.ModelViewSet):
         if agent:
             nt.notify([agent], "system", f"{n} lead{plural} assigned to you", f"By {request.user.name}")
         for uid, k in Counter(r[1] for r in rows if r[1] and (not agent or r[1] != agent.pk)).items():
-            who = f"to {agent.name}" if agent else "back to the claim pool"
+            who = f"to {agent.name}" if agent else "back to New leads"
             nt.notify(User.objects.filter(pk=uid), "system", f"{k} of your leads {'was' if k == 1 else 'were'} reassigned",
                       f"{request.user.name} moved {'it' if k == 1 else 'them'} {who}")
         audit.log(request, "lead.bulk_assigned", count=n, agent=agent.pk if agent else None, mode=mode)

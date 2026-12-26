@@ -6,9 +6,8 @@ import time
 PERMISSIONS = {
     "access.web":          ("Sign-in", "Sign in on the desktop website", "web"),
     "access.app":          ("Sign-in", "Sign in on the Android app", "app"),
-    "leads.claim":         ("Leads", "Claim new leads from the pool", "both"),
     "leads.view_all":      ("Leads", "See every lead (not only own)", "both"),
-    "leads.assign":        ("Leads", "Assign / reassign leads", "web"),
+    "leads.assign":        ("Leads", "Assign new leads and reassign existing ones", "web"),
     "leads.view_phone":    ("Leads", "See full customer phone numbers", "both"),
     "leads.import":        ("Leads", "Import leads from a CSV (Facebook / Google / sheets)", "web"),
     "leads.export":        ("Leads", "Export leads to CSV", "web"),
@@ -39,9 +38,9 @@ PERMISSIONS = {
 ROLES = ["admin", "manager", "agent"]
 ADMIN_ONLY = {"roles.manage", "integrations.manage", "records.delete"}  # can never be granted to other roles
 
-_AGENT = {"access.web", "access.app", "leads.claim", "pipeline.board", "calls.office_line", "calls.sim_record", "whatsapp.send", "whatsapp.personal",
+_AGENT = {"access.web", "access.app", "pipeline.board", "calls.office_line", "calls.sim_record", "whatsapp.send", "whatsapp.personal",
           "documents.share", "leaderboard.view"}
-_MANAGER = (_AGENT - {"leads.claim"}) | {"leads.view_all", "leads.assign", "leads.view_phone", "recordings.view_all", "whatsapp.view_all", "reports.view",
+_MANAGER = _AGENT | {"leads.view_all", "leads.assign", "leads.view_phone", "recordings.view_all", "whatsapp.view_all", "reports.view",
                      "reports.export", "attendance.view", "settings.view", "leads.import", "leads.export", "projects.manage"}
 DEFAULTS = {"admin": set(PERMISSIONS), "manager": _MANAGER, "agent": _AGENT}
 

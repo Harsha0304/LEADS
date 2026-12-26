@@ -28,17 +28,6 @@ class _AlertsScreenState extends State<AlertsScreen> {
     }
   }
 
-  Future<void> _claim(Map n) async {
-    try {
-      await Api.instance.post('/leads/${n['lead']}/claim/');
-      if (!mounted) return;
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => LeadScreen(leadId: n['lead'])));
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
-      _load();
-    }
-  }
-
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Alerts'), actions: [
@@ -56,7 +45,6 @@ class _AlertsScreenState extends State<AlertsScreen> {
                           leading: Icon(n['is_read'] ? Icons.notifications_none : Icons.notifications_active, color: n['is_read'] ? null : Theme.of(context).colorScheme.primary),
                           title: Text('${n['title']}', style: TextStyle(fontWeight: n['is_read'] ? FontWeight.normal : FontWeight.w600)),
                           subtitle: Text('${n['body']}'),
-                          trailing: (n['claimable'] == true && Api.instance.can('leads.claim')) ? FilledButton(onPressed: () => _claim(n), child: const Text('Claim')) : null,
                           onTap: n['lead'] == null ? null : () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => LeadScreen(leadId: n['lead']))).then((_) => _load()),
                         ),
                     ]),

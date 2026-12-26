@@ -59,7 +59,7 @@ class PublicFormTests(Base):
         self.assertEqual(r.status_code, 201)
         lead = Lead.objects.get()
         self.assertEqual((lead.phone, lead.project, lead.campaign, lead.source), ("+919840012345", self.proj, "diwali-plots", self.src))
-        self.assertTrue(Notification.objects.filter(kind="new_lead", lead=lead, user=self.a1).exists())
+        self.assertEqual({n.user for n in Notification.objects.filter(kind="new_lead", lead=lead)}, {self.mgr, self.admin})
 
     def test_form_needs_consent_and_a_phone_and_ignores_bots(self):
         url = f"/api/public/forms/{self.src.token}/"
@@ -100,8 +100,8 @@ class ImportTests(Base):
         ravi = Lead.objects.get(phone="+919876543210")
         self.assertEqual((ravi.name, ravi.campaign, ravi.budget, ravi.external_id), ("Ravi Kumar", "Diwali Plots", "20-30L", "meta:111"))
         self.assertTrue(Activity.objects.filter(lead=existing, body__startswith="Repeat enquiry").exists())
-        # one summary alert per agent, not one per lead
-        self.assertEqual(Notification.objects.filter(user=self.a1).count(), 1)
+        # one summary for the other people who assign leads, not one per lead; agents hear only when a lead is given to them
+        self.assertEqual([n.user for n in Notification.objects.all()], [self.admin])
         # importing the same file again adds nothing
         self.assertEqual(self.upload(META_CSV, commit="1").json()["created"], 0)
 

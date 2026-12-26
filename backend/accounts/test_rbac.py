@@ -25,7 +25,9 @@ class RbacTests(APITestCase):
 
     def test_me_lists_permissions_per_role(self):
         r = self.login("a@x.com").json()["user"]["permissions"]
-        self.assertIn("leads.claim", r)
+        self.assertIn("whatsapp.send", r)
+        self.assertNotIn("leads.assign", r)
+        self.assertNotIn("leads.claim", self.login("ad@x.com").json()["user"]["permissions"])  # claiming was removed
         self.assertNotIn("reports.view", r)
         self.assertNotIn("integrations.manage", self.login("m@x.com").json()["user"]["permissions"])
         self.assertIn("integrations.manage", self.login("ad@x.com").json()["user"]["permissions"])
